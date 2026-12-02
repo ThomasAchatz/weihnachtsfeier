@@ -23,7 +23,7 @@
 
 export const FEIER = {
   titel: "Team-Weihnachtsfeier",
-  untertitel: "16. Dezember · Der Adventskalender öffnet sich im Laufe des Abends",
+  untertitel: "16. Dezember · 19:30 bis 22:00 Uhr · Der Adventskalender öffnet sich im Laufe des Abends",
 };
 
 // Teams-Räume: Team 1 bekommt den ersten Raum, Team 2 den zweiten usw.
