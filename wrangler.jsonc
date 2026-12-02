@@ -1,0 +1,9 @@
+{
+  // Cloudflare Worker mit statischen Dateien (public/) und einem Durable Object als Speicher.
+  "name": "weihnachtsfeier",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "public" },
+  "durable_objects": { "bindings": [{ "name": "FEIER", "class_name": "Feier" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feier"] }]
+}

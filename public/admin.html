@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Spielleitung · Weihnachtsfeier</title>
+  <link rel="stylesheet" href="/stil.css">
+</head>
+<body class="admin">
+  <header class="kopf">
+    <h1>Spielleitung</h1>
+    <p><a href="/" target="_blank" rel="noopener">Seite der Gäste öffnen ↗</a></p>
+  </header>
+  <form id="anmeldung" class="karte">
+    <label for="pw">Passwort der Spielleitung</label>
+    <div class="reihe">
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="knopf knopf--haupt">Anmelden</button>
+    </div>
+  </form>
+  <p id="meldung" class="meldung" role="alert" hidden></p>
+  <main id="pult" hidden>
+    <section class="karte">
+      <h2>Hinweis für alle</h2>
+      <form id="hinweisform" class="reihe">
+        <input id="hinweistext" maxlength="300" placeholder="z. B. Pause bis 20:15 Uhr" aria-label="Hinweis">
+        <button class="knopf">Anzeigen</button>
+        <button class="knopf" type="button" id="hinweisweg">Entfernen</button>
+      </form>
+    </section>
+    <section class="karte">
+      <h2>Türchen freigeben</h2>
+      <p class="klein">Ein Klick gibt die Fläche bei allen frei, ein zweiter Klick verschließt sie wieder.</p>
+      <div id="freigaben"></div>
+    </section>
+    <section class="karte">
+      <h2>Teams</h2>
+      <div id="teamstand"></div>
+      <details id="losen">
+        <summary>Teams auslosen …</summary>
+        <label for="namen">Wer ist dabei? (ein Name je Zeile)</label>
+        <textarea id="namen" rows="8"></textarea>
+        <div class="reihe">
+          <label for="anzahl">Anzahl Teams</label>
+          <input id="anzahl" type="number" min="1" max="12" value="4">
+          <button class="knopf" type="button" id="auslosen">Auslosen</button>
+        </div>
+        <div id="losvorschau"></div>
+      </details>
+    </section>
+    <section class="karte">
+      <h2>Punkte</h2>
+      <div id="punkte"></div>
+    </section>
+    <section class="karte">
+      <h2>Zurücksetzen</h2>
+      <div class="reihe">
+        <button class="knopf" data-reset="freigaben">Alle Türchen schließen</button>
+        <button class="knopf" data-reset="punkte">Punkte löschen</button>
+        <button class="knopf knopf--gefahr" data-reset="alles">Alles zurücksetzen</button>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>
