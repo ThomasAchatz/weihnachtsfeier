@@ -73,7 +73,7 @@ export class Leinwand {
             <p class="mono">Gemeinsame Leinwand · ${LEINWAND.b} × ${LEINWAND.h}</p>
             <h2 class="lw__titel">Malt zusammen.</h2>
           </div>
-          <p class="lw__regel">Ein Pixel, dann <b data-abkling>${this.abklingzeit}</b> Sekunden Pause. Am Ende läuft das ganze Bild als Zeitraffer.</p>
+          <p class="lw__regel">Ein Pixel, dann <b data-abkling>${this.abklingzeit}</b> Sekunden Pause. Am Ende läuft das ganze Bild als Zeitraffer. <span class="nur-maus">Mit dem Mausrad zoomst du hinein.</span></p>
         </header>
         <div class="lw__buehne" data-buehne>
           <div class="lw__rahmen" data-rahmen>
@@ -88,7 +88,7 @@ export class Leinwand {
           </div>
           <div class="lw__status">
             <div class="lw__uhr" data-uhr><span data-uhrtext>Bereit</span><i data-balken></i></div>
-            <button class="knopf lw__zoomknopf" data-lwzoom>Zoom</button>
+            <button class="knopf lw__zoomknopf" data-lwzoom title="Auch mit dem Mausrad über dem Bild">Zoom</button>
           </div>
         </div>
       </div>`;
@@ -98,11 +98,22 @@ export class Leinwand {
     this.ansicht.addEventListener("pointermove", (e) => this.zeige(e));
     this.ansicht.addEventListener("pointerleave", () => { this.hover = -1; this.zeichneAnsicht(); root.querySelector("[data-info]").hidden = true; });
     this.ansicht.addEventListener("click", (e) => this.malen(e));
-    root.querySelector("[data-lwzoom]").addEventListener("click", () => {
-      this.zoom = this.zoom === 1 ? 2 : this.zoom === 2 ? 3 : 1;
-      root.querySelector("[data-rahmen]").style.setProperty("--zoom", this.zoom);
-      root.querySelector("[data-lwzoom]").textContent = this.zoom === 1 ? "Zoom" : `Zoom ${this.zoom}×`;
-    });
+    root.querySelector("[data-lwzoom]").addEventListener("click", () => this.setzeZoom(this.zoom === 1 ? 2 : this.zoom === 2 ? 3 : 1));
+    // Mausrad: zwei Stufen rein, zwei wieder raus – der Punkt unter der Maus bleibt stehen
+    let rad = 0, radZeit = 0;
+    this.ansicht.addEventListener("wheel", (e) => {
+      if (e.ctrlKey) return; // Browser-Zoom per Trackpad-Geste nicht stören
+      const jetzt = performance.now();
+      if (jetzt - radZeit > 400) rad = 0;
+      rad += e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY;
+      const ziel = rad < 0 ? Math.min(3, this.zoom + 1) : Math.max(1, this.zoom - 1);
+      if (ziel === this.zoom) return; // am Rand darf die Seite normal scrollen
+      e.preventDefault();
+      if (Math.abs(rad) < 50 || jetzt - radZeit < 260) return;
+      radZeit = jetzt;
+      rad = 0;
+      this.setzeZoom(ziel, e);
+    }, { passive: false });
     addEventListener("keydown", (e) => {
       if (!this.sichtbar || e.target.closest?.("input,textarea,select") || document.querySelector("dialog[open]")) return;
       const n = parseInt(e.key, 16);
@@ -115,6 +126,29 @@ export class Leinwand {
   }
 
   zeigen(an) { this.sichtbar = an; if (an) this.ansichtAktualisieren(); }
+
+  setzeZoom(z, e = null) {
+    const rahmen = this.root.querySelector("[data-rahmen]");
+    const buehne = this.root.querySelector("[data-buehne]");
+    const vorher = this.ansicht.getBoundingClientRect();
+    const mx = e ? e.clientX : vorher.left + vorher.width / 2;
+    const my = e ? e.clientY : vorher.top + vorher.height / 2;
+    const fx = (mx - vorher.left) / vorher.width, fy = (my - vorher.top) / vorher.height;
+    this.zoom = z;
+    rahmen.style.setProperty("--zoom", z);
+    const versatz = () => { const r = this.ansicht.getBoundingClientRect(); return [r.left + fx * r.width - mx, r.top + fy * r.height - my]; };
+    let [dx, dy] = versatz();
+    buehne.scrollLeft += dx; buehne.scrollTop += dy;
+    // was die Bühne nicht schafft, scrollt der Vorfahr (meist die Seite)
+    [dx, dy] = versatz();
+    let el = buehne.parentElement;
+    while (el && el !== document.body && !(el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY))) el = el.parentElement;
+    const vorfahr = el && el !== document.body ? el : document.scrollingElement;
+    vorfahr.scrollLeft += dx; vorfahr.scrollTop += dy;
+    const knopf = this.root.querySelector("[data-lwzoom]");
+    knopf.textContent = z === 1 ? "Zoom" : `Zoom ${z}×`;
+    knopf.classList.toggle("is-an", z > 1);
+  }
 
   waehle(i) {
     this.farbe = Math.max(0, Math.min(15, i));

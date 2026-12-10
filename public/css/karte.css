@@ -1,0 +1,47 @@
+/* Handy-Seite: Black-Stories-Karte schicken */
+.kt-seite { background: var(--nacht); min-height: 100svh; }
+.kt { max-width: 460px; margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom)); display: grid; gap: 16px; }
+.kt__laden { color: var(--papier); font: 15px var(--mono); text-align: center; padding-top: 30vh; }
+.kt__karte {
+  background: var(--papier); border: var(--rand); border-radius: 6px; box-shadow: 6px 6px 0 var(--rot);
+  padding: 20px 18px 22px; display: grid; gap: 14px;
+}
+.kt__karte--fehler { box-shadow: 6px 6px 0 var(--gelb); }
+.kt__karte h1 { margin: 0; font-size: clamp(28px, 8vw, 38px); line-height: 1; font-weight: 800; font-stretch: 80%; letter-spacing: -.01em; }
+.kt__marke { margin: 0; font: 12px var(--mono); text-transform: uppercase; letter-spacing: .12em; color: var(--rot-dunkel); }
+.kt__team { margin: -6px 0 0; color: var(--tinte-2); }
+.kt__regeln { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; counter-reset: r; }
+.kt__regeln li { position: relative; padding-left: 34px; line-height: 1.35; }
+.kt__regeln li::before {
+  counter-increment: r; content: counter(r); position: absolute; left: 0; top: 0;
+  width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%;
+  background: var(--tinte); color: var(--papier); font: 13px var(--mono);
+}
+.kt__wahl { display: grid; gap: 10px; justify-items: center; }
+.kt__knopf {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 52px; padding: 12px 18px;
+  border: var(--rand); border-radius: 999px; background: var(--papier); color: var(--tinte);
+  font: 700 18px/1.1 var(--display); cursor: pointer; box-shadow: 3px 3px 0 var(--tinte); -webkit-tap-highlight-color: transparent;
+}
+.kt__knopf:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--tinte); }
+.kt__knopf:disabled { opacity: .6; }
+.kt__knopf--los { background: var(--rot); color: #fff; width: 100%; }
+.kt__knopf--leise { min-height: 44px; font-size: 16px; flex: 1; }
+.kt__knopf--mini { min-height: 36px; padding: 6px 12px; font-size: 14px; box-shadow: 2px 2px 0 var(--tinte); }
+.kt__link { font-size: 15px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; padding: 6px; }
+.kt__reihe { display: flex; gap: 10px; }
+.kt__vorschau { margin: 0; display: grid; gap: 12px; }
+.kt__vorschau figcaption { font-size: 14px; color: var(--tinte-2); text-align: center; }
+.kt__bildrahmen { background: var(--tinte); border-radius: 4px; display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; }
+.kt__bildrahmen img { max-width: 100%; max-height: 100%; object-fit: contain; transform: rotate(var(--dreh, 0deg)); transition: transform .3s var(--sanft); }
+.kt__ok { margin: 0; padding: 12px 14px; border-radius: 4px; background: var(--gruen); color: #fff; font-weight: 700; }
+.kt__hinweis { margin: 0; padding: 12px 14px; border-radius: 4px; background: var(--papier-2); }
+.kt__fehler { margin: 0; padding: 12px 14px; border-radius: 4px; background: var(--rot); color: #fff; font-weight: 700; }
+.kt__liste { color: var(--papier); }
+.kt__liste h2 { margin: 0 0 10px; font-size: 20px; display: flex; justify-content: space-between; align-items: baseline; }
+.kt__liste h2 span { font: 13px var(--mono); color: var(--papier-3); }
+.kt__liste ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.kt__liste li { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; background: rgba(255,255,255,.06); border-radius: 6px; padding: 8px; }
+.kt__liste img { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; background: var(--tinte); }
+.kt__liste li span { font-size: 15px; }
+.kt__liste .kt__knopf--mini { background: var(--papier); }

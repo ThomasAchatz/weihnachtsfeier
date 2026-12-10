@@ -2,11 +2,13 @@
 import { AVATARFARBEN, EXTRAS, PALETTE, TEAMFARBEN } from "./gemeinsam.js";
 import { $, $$, esc, meldung, speicher, dauerText, datumText, zweistellig, frage, konfetti } from "./ui.js";
 import { Netz, api } from "./netz.js";
-import { spiele, entsperren, stumm, setzeStumm } from "./ton.js";
-import { avatarSprite, avatarHtml, SPRITE, flaggeHtml } from "./sprites.js";
+import { spiele, entsperren, stumm, setzeStumm, melodie } from "./ton.js";
+import { avatarSprite, avatarHtml, SPRITE, flaggeHtml, symbol } from "./sprites.js";
 import { Welt } from "./welt.js";
 import { Leinwand } from "./leinwand.js";
-import { Buehne } from "./buehne.js";
+import { Buehne, daumenHtml, DAUMEN_TEXT } from "./buehne.js";
+import { qrSvg } from "./qr.js";
+import * as spotify from "./spotify.js";
 import { Team } from "./team.js";
 
 const params = new URLSearchParams(location.search);
@@ -24,6 +26,8 @@ const app = {
   meldung,
   vibrieren(ms) { try { navigator.vibrate?.(ms); } catch {} },
 };
+app.beamer = BEAMER;
+app.vorschau = VORSCHAU;
 window.feier = app; // für Tests und Neugierige
 
 app.welt = new Welt(app);
@@ -58,6 +62,7 @@ async function zeigeEinlass(hinweis = "") {
         <h1 class="einlass__titel"><span>Weihnachts-</span><span class="uberdruck" data-text="feier.">feier.</span></h1>
         <p class="einlass__unter">Ein Abend, ein Dorf, sehr viele Fragen. Online, aber mit Glühwein.</p>
       </header>
+      <div class="einlass__karte">
       <form class="ticket" data-ticket autocomplete="off">
         <div class="ticket__haupt">
           <p class="mono ticket__zeile"><span>Eintrittskarte</span><span>Nr. ${nummer}</span></p>
@@ -75,7 +80,10 @@ async function zeigeEinlass(hinweis = "") {
           <span class="mono">${esc(datumText(f.datum) || "")}</span>
         </div>
       </form>
+      <canvas class="einlass__laeufer" data-laeufer aria-hidden="true"></canvas>
+      </div>
     </div>`;
+  laeuferStarten($("[data-laeufer]", box));
   const feld = $("#ticket-name", box);
   const liste = $("[data-namen]", box);
   const neu = $("[data-neu]", box);
@@ -101,6 +109,55 @@ async function zeigeEinlass(hinweis = "") {
   if (!matchMedia("(pointer: coarse)").matches) feld.focus();
 }
 
+// Kleine Pixel-Gäste spazieren unter dem Ticket vorbei und winken ab und zu.
+function laeuferStarten(c) {
+  if (!c) return;
+  const g = c.getContext("2d");
+  const SKALA = 3, H = 34, BODEN = H - 3;
+  const ruhig = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const farben = [...AVATARFARBEN].sort(() => Math.random() - 0.5);
+  const extras = EXTRAS.map((x) => x.id).filter((x) => x !== "keins");
+  let n = 0;
+  const neu = (x) => ({
+    x, v: 15 + Math.random() * 9, farbe: farben[n++ % farben.length], extra: extras[Math.floor(Math.random() * extras.length)],
+    schritt: Math.random() * 4, wink: 0, bisWinken: 1.5 + Math.random() * 5,
+  });
+  const leute = [neu(-14), neu(-80), neu(-150)];
+  if (ruhig) leute.forEach((f, i) => { f.x = 40 + i * 50; f.v = 0; });
+  let t0 = performance.now();
+  const schleife = (t) => {
+    if (!c.isConnected || $("#einlass").hidden) return;
+    const dt = Math.max(0, Math.min(0.05, (t - t0) / 1000));
+    t0 = t;
+    const W = Math.max(60, Math.round(c.clientWidth / SKALA));
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    g.clearRect(0, 0, W, H);
+    for (let x = 0; x < W; x += 3) { g.fillStyle = x % 6 ? "#E0D6C3" : "#D8CDB8"; g.fillRect(x, BODEN + 1, 2, 1); }
+    for (const f of leute) {
+      if (f.wink > 0) f.wink -= dt;
+      else {
+        f.x += f.v * dt; f.schritt += f.v ? dt * 8 : 0; f.bisWinken -= dt;
+        if (f.bisWinken <= 0 && f.x > 12 && f.x < W - 12) { f.wink = 1.8; f.bisWinken = 5 + Math.random() * 9; }
+      }
+      if (f.x > W + 16) Object.assign(f, neu(-16 - Math.random() * 70));
+      const winkt = f.wink > 0;
+      const hop = winkt && Math.floor(f.wink * 5) % 2 ? -1 : 0;
+      const sx = Math.round(f.x - SPRITE.ox - 4.5), sy = BODEN - (SPRITE.oy + 11) + hop;
+      g.fillStyle = "#D5CBB8"; g.fillRect(Math.round(f.x) - 3, BODEN, 7, 1);
+      g.drawImage(avatarSprite(f.farbe, f.extra, winkt ? 0 : Math.floor(f.schritt) % 4, true), sx, sy);
+      if (winkt) {
+        const ex = sx + 5 + (Math.floor(f.wink * 6) % 2), ey = sy - 5;
+        g.fillStyle = "#1E1C1A"; g.fillRect(ex, ey, 11, 10);
+        g.fillStyle = "#FFFFFF"; g.fillRect(ex + 1, ey + 1, 9, 8);
+        g.fillStyle = "#1E1C1A"; g.fillRect(ex + 2, ey + 10, 2, 1);
+        g.drawImage(symbol("winken"), ex + 2, ey + 2);
+      }
+    }
+    if (!ruhig) requestAnimationFrame(schleife);
+  };
+  requestAnimationFrame(schleife);
+}
+
 async function beitreten(wer, uebernehmen = false) {
   entsperren();
   spiele("klick");
@@ -123,14 +180,14 @@ async function beitreten(wer, uebernehmen = false) {
       spiele("stempel");
       await new Promise((ok) => setTimeout(ok, 900));
     }
-    starteApp(r.token, { neu: !speicher("wf-avatar") });
+    starteApp(r.token, { neu: !speicher("wf-avatar"), insDorf: true });
   } catch (e) {
     meldung(e.message || "Das hat nicht geklappt.");
   }
 }
 
 // ── App ───────────────────────────────────────────────────
-function starteApp(token, { neu = false } = {}) {
+function starteApp(token, { neu = false, insDorf = false } = {}) {
   $("#einlass").hidden = true;
   $("#app").hidden = false;
   if (!app.gebaut) baueApp();
@@ -138,7 +195,8 @@ function starteApp(token, { neu = false } = {}) {
   app.netz = new Netz(BEAMER ? { rolle: "zuschauer" } : { token });
   verbindeEreignisse(app.netz);
   app.netz.verbinde();
-  app.ersteAnsicht = neu ? "ich" : null;
+  // Nach dem Einlass geht es direkt ins Dorf (dort erklärt eine Karte die Steuerung).
+  app.ersteAnsicht = insDorf && !BEAMER ? "dorf" : null;
   app.neuerGast = neu;
 }
 
@@ -179,10 +237,12 @@ function baueApp() {
     e.currentTarget.textContent = stumm ? "Ton aus" : "Ton an";
     if (!stumm) spiele("glocke");
     if (app.audio) app.audio.muted = stumm;
+    if (stumm) spotify.stopp();
   });
   $("[data-tonfrei]").addEventListener("click", () => {
     entsperren();
     $("[data-tonsperre]").hidden = true;
+    if (app.musikSperre === "spotify" && app.musikJetzt) { spotify.weiter(); return; }
     if (app.audio && app.audio.paused) { app.audio.play().catch(() => {}); }
   });
   $("[data-zeitleiste]").addEventListener("click", (e) => { if (e.target.closest("[data-kapitel]")) zeige("buehne"); });
@@ -194,6 +254,8 @@ function baueApp() {
 }
 
 function tastenkuerzel(e) {
+  // Hat die Dorf-Steuerung die Taste schon verarbeitet (z. B. E = Hütte benutzen), nicht noch einmal umschalten.
+  if (e.defaultPrevented) return;
   if (e.target.closest?.("input,textarea,select,[contenteditable]") || document.querySelector("dialog[open]") || e.metaKey || e.ctrlKey || e.altKey) return;
   if (BEAMER) return;
   if (app.ansicht === "dorf" || app.ansicht === "leinwand") return;
@@ -217,9 +279,23 @@ export function zeige(ansicht, hash = true) {
   if (ansicht === "ich") ichAktualisieren();
   const punkt = $(`[data-reiterpunkt="${ansicht}"]`);
   if (punkt) punkt.hidden = true;
+  $(`.reiter__knopf[data-zu="${ansicht}"]`)?.classList.remove("is-neu");
   if (hash && !BEAMER) history.replaceState(null, "", "#" + ansicht);
 }
 app.zeige = zeige;
+
+// Auf einer anderen Ansicht ist etwas Neues: Reiter blinkt kurz und behält einen Punkt, bis man hinschaut.
+function neuAuf(ansicht) {
+  if (BEAMER || VORSCHAU || ansicht === app.ansicht) return;
+  const knopf = $(`.reiter__knopf[data-zu="${ansicht}"]`);
+  if (!knopf) return;
+  knopf.classList.remove("is-neu");
+  void knopf.offsetWidth; // Animation neu starten
+  knopf.classList.add("is-neu");
+  const p = $(`[data-reiterpunkt="${ansicht}"]`);
+  if (p) p.hidden = false;
+}
+app.neuAuf = neuAuf;
 
 // ── Ereignisse vom Server ──────────────────────────────────
 function verbindeEreignisse(n) {
@@ -246,6 +322,8 @@ function verbindeEreignisse(n) {
   n.on("weg", (m) => app.welt.weg(m.p));
   n.on("tp", (m) => app.welt.teleport(m.l));
   n.on("g+", (m) => app.welt.geschenkNeu(m.g));
+  n.on("sl+", (m) => { app.welt.schlittenNachricht(m); spielAnzeige(); });
+  n.on("sl-", (m) => { app.welt.schlittenNachricht(m); spielAnzeige(); });
   n.on("g-", (m) => { app.welt.geschenkWeg(m); const ms = app.stand?.minispiel; if (ms) { ms.punkte[m.p] = m.n; if (m.id) ms.geschenke = (ms.geschenke || []).filter((g) => g.id !== m.id); spielAnzeige(); } });
   n.on("lw", (m) => app.leinwand.laden(m));
   n.on("lwCfg", (m) => app.leinwand.konfig(m));
@@ -260,9 +338,11 @@ function verbindeEreignisse(n) {
     app.flaggenTimer = setTimeout(() => app.team.update(app.stand), 300);
   });
   n.on("an", (m) => app.team.antwortLive(m));
+  n.on("tippt", (m) => app.team.tipptLive(m));
   n.on("musik", (m) => musik(m));
   n.on("fx", (m) => effekt(m));
   n.on("info", (m) => meldung(m.text));
+  n.on("kt", (m) => { app.karteToken = m.token || null; if (app.stand) { app.buehne.update(app.stand); if (app.ansicht === "ich") ichAktualisieren(); } });
   n.on("fehler", (m) => meldung(m.text));
 }
 
@@ -282,6 +362,14 @@ function standNeu(m) {
   }
   if (!m.minispiel || m.minispiel.phase === "ende") app.welt.geschenke.clear();
   kopfAktualisieren(m);
+  app.welt.umfrageAktualisieren();
+  rufPruefen(m);
+  bewertungPruefen(m);
+  if (!app.karteToken && !app.karteAngefragt && !BEAMER && !VORSCHAU) { app.karteAngefragt = true; app.netz.sende({ t: "kt" }); }
+  // Musikrunde mit Spotify live: Player-Skript schon vorher laden, damit das erste Lied pünktlich startet
+  const live = m.programm?.find((k) => k.id === m.aktiv);
+  if (live?.typ === "musik" && live.fragen?.some((f) => f.spotify) && !VORSCHAU) spotify.vorbereiten().catch(() => {});
+  if (app.musikJetzt && alt && alt.aktiv !== m.aktiv) { musikAus(); }
   app.buehne.update(m);
   app.team.update(m);
   spielAnzeige();
@@ -299,7 +387,7 @@ function standNeu(m) {
       ziel = k?.art === "quiz" && k.phase === "fragen" && m.meinTeam ? "team" : m.minispiel && m.minispiel.phase !== "ende" ? "dorf" : "buehne";
     }
     zeige(ziel);
-    if (app.neuerGast) meldung("Willkommen! Such dir Farbe und Mütze aus.");
+    if (app.neuerGast) setTimeout(() => meldung("Farbe und Mütze kannst du dir unter „Ich“ aussuchen."), 2500);
   }
 }
 
@@ -331,6 +419,73 @@ function tick() {
   app.buehne.tick();
   app.team.tick();
   spielAnzeige(true);
+  // Schlitten-Stopp: Musik läuft, solange der Server „Musik“ sagt
+  const ms = st.minispiel;
+  melodie(!VORSCHAU && !stumm && !!ms && ms.art === "schlitten" && ms.phase === "laeuft" && ms.sl?.takt === "musik");
+}
+
+// ── Ruf der Regie: „Ab in die Teams-Räume“ / „Zurück in den Hauptraum“ ───────
+function rufPruefen(st) {
+  if (BEAMER || VORSCHAU) return;
+  const art = st.raumRuf ? "raum" : st.hauptraumRuf ? "hauptraum" : null;
+  const t = st.raumRuf || st.hauptraumRuf;
+  const offen = $("[data-ruf]");
+  if (!art) { offen?.remove(); return; }
+  const schluessel = `wf-ruf-${art}-${t}`;
+  if (offen?.dataset.ruf === schluessel) return;
+  offen?.remove();
+  let gesehen = false;
+  try { gesehen = sessionStorage.getItem(schluessel) === "1"; } catch {}
+  if (gesehen || app.netz.jetzt() - t > 15 * 60 * 1000) return;
+  const team = st.teams?.find((x) => x.mitglieder.includes(app.ich));
+  let farbe = "var(--rot)", kopf = "", titel, text, link = null, linkText = "";
+  if (art === "raum") {
+    if (team) {
+      const tf = TEAMFARBEN[team.farbe % TEAMFARBEN.length];
+      farbe = tf.hex;
+      kopf = `Gleis ${st.teams.indexOf(team) + 1} · ${team.name}`;
+      titel = "Ab in euren Teams-Raum!";
+      text = "Klick auf den Link – dein Team trifft sich dort. Diese Seite bleibt offen, hier geht’s weiter.";
+      if (team.raum?.url) { link = team.raum.url; linkText = `${team.raum.name || "Teams-Raum"} öffnen`; }
+      else text = "Den Link bekommst du gleich von der Spielleitung. Diese Seite bleibt offen.";
+    } else {
+      titel = "Die Teams gehen in ihre Räume.";
+      text = "Du bist in keinem Team – bleib einfach im Hauptraum und sag der Spielleitung Bescheid.";
+    }
+  } else {
+    kopf = "Alle zusammen";
+    titel = "Alle zurück in den Hauptraum!";
+    text = "Verlasst eure Team-Räume und kommt zurück. Gleich geht’s gemeinsam weiter.";
+    if (st.hauptraum?.url) { link = st.hauptraum.url; linkText = `${st.hauptraum.name || "Hauptraum"} öffnen`; }
+  }
+  const box = document.createElement("div");
+  box.className = `ruf ruf--${art}`;
+  box.dataset.ruf = schluessel;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "ruf-titel");
+  box.style.setProperty("--ruf", farbe);
+  box.innerHTML = `<div class="ruf__karte">
+      ${kopf ? `<p class="mono ruf__kopf">${esc(kopf)}</p>` : ""}
+      <h2 class="ruf__titel" id="ruf-titel">${esc(titel)}</h2>
+      <p class="ruf__text">${esc(text)}</p>
+      ${link ? `<a class="ruf__link" href="${esc(link)}" target="_blank" rel="noopener noreferrer" data-ruf-link><span>${esc(linkText)}</span><span aria-hidden="true">↗</span></a>` : ""}
+      <button class="knopf ${link ? "knopf--leise" : "knopf--tinte"} ruf__zu" data-ruf-zu>${link ? "Bin schon drin – schließen" : "Alles klar"}</button>
+    </div>`;
+  const zu = () => {
+    try { sessionStorage.setItem(schluessel, "1"); } catch {}
+    box.classList.add("ruf--weg");
+    setTimeout(() => box.remove(), 250);
+    removeEventListener("keydown", taste);
+  };
+  const taste = (e) => { if (e.key === "Escape") zu(); };
+  box.querySelector("[data-ruf-zu]").addEventListener("click", zu);
+  box.querySelector("[data-ruf-link]")?.addEventListener("click", () => setTimeout(zu, 300));
+  box.addEventListener("click", (e) => { if (e.target === box) zu(); });
+  addEventListener("keydown", taste);
+  document.body.appendChild(box);
+  spiele(art === "raum" ? "glocke" : "tusch");
+  (box.querySelector("[data-ruf-link]") || box.querySelector("[data-ruf-zu]")).focus({ preventScroll: true });
 }
 
 // ── Minispiel-Anzeige im Dorf ───────────────────────────────
@@ -341,12 +496,27 @@ function spielAnzeige(nurZeit = false) {
   const ms = st.minispiel;
   if (!ms) { box.hidden = true; box.__key = ""; return; }
   const jetzt = app.netz.jetzt();
-  const titel = ms.art === "geschenke" ? "Geschenkejagd" : "Eisscholle";
-  const rest = ms.phase === "laeuft" ? dauerText(ms.ende - jetzt) : ms.phase === "countdown" ? "gleich" : "vorbei";
+  const titel = { geschenke: "Geschenkejagd", eis: "Eisscholle", schlitten: "Schlitten-Stopp" }[ms.art] || "Minispiel";
+  const sl = ms.sl;
+  const rest = ms.phase === "bereit" ? "bereit" : ms.phase === "countdown" ? "gleich"
+    : ms.phase !== "laeuft" ? "vorbei"
+    : ms.art === "schlitten" ? `Runde ${sl?.runde || 1}` : dauerText(ms.ende - jetzt);
   if (nurZeit) { const u = box.querySelector("[data-msuhr]"); if (u && u.textContent !== rest) u.textContent = rest; if (box.__key) return; }
   let inhalt = "";
-  if (ms.phase === "ende" && ms.ergebnis) {
-    inhalt = `<ol class="ms-rang">${ms.ergebnis.rang.slice(0, 5).map((r, i) => { const p = app.person(r.p); return p ? `<li class="${r.p === app.ich ? "ist-ich" : ""}"><span class="mono">${i + 1}</span>${avatarHtml(p)}<span>${esc(p.name)}</span><b>${ms.art === "geschenke" ? r.n : ""}</b></li>` : ""; }).join("")}</ol>
+  const imSpiel = ms.teilnehmer?.includes(app.ich);
+  const raus = ms.raus?.includes(app.ich);
+  if (ms.phase === "bereit") {
+    inhalt = `<p class="ms-regel">${{ geschenke: "Sammle so viele Geschenke wie möglich – auch auf dem See. Wer geschubst wird, verliert eins.", eis: "Bleib auf der Eisscholle. Sie schmilzt. Schubs die anderen runter.", schlitten: "Musik an: herumlaufen. Musik aus: schnell auf einen Schlitten. Es gibt immer einen zu wenig." }[ms.art] || ""}</p><p class="ms-meine">Macht euch bereit – gleich geht’s los.</p>`;
+  } else if (ms.art === "schlitten" && ms.phase !== "ende") {
+    const drin = ms.teilnehmer.filter((p) => !ms.raus.includes(p)).length;
+    const sitzt = sl?.schlitten?.some((q) => q.p === app.ich);
+    const takt = sl?.takt === "musik" ? "Musik läuft – lauf herum!" : sl?.takt === "greifen" ? (sitzt ? "Du sitzt. Halt dich fest!" : raus || !imSpiel ? "Stopp! Alle suchen einen Schlitten." : "Stopp! Schnell auf einen Schlitten!") : sl?.takt === "pause" ? "Kurze Pause …" : "Gleich geht’s los.";
+    inhalt = `<p class="ms-takt ms-takt--${sl?.takt || "warten"}">${takt}</p>
+      <p class="ms-meine">Noch im Spiel: <b>${drin}</b>${imSpiel ? (raus ? " · du bist raus" : " · du auch") : ""}</p>
+      ${sl?.takt === "greifen" ? `<p class="ms-regel">${sl.schlitten.filter((q) => q.p).length} von ${sl.schlitten.length} Schlitten besetzt</p>` : ""}`;
+  } else if (ms.phase === "ende" && ms.ergebnis) {
+    const meinPlatz = ms.ergebnis.rang.findIndex((r) => r.p === app.ich);
+    inhalt = `${meinPlatz >= 5 ? `<p class="ms-meine">Du: Platz <b>${meinPlatz + 1}</b> von ${ms.teilnehmer.length}</p>` : ""}<ol class="ms-rang">${ms.ergebnis.rang.slice(0, 5).map((r, i) => { const p = app.person(r.p); return p ? `<li class="${r.p === app.ich ? "ist-ich" : ""}"><span class="mono">${i + 1}</span>${avatarHtml(p)}<span>${esc(p.name)}</span><b>${ms.art === "geschenke" ? r.n : ""}</b></li>` : ""; }).join("")}</ol>
       ${ms.ergebnis.teams?.some((t) => t.bonus) ? `<p class="mono">Team-Bonus</p><ol class="ms-teams">${ms.ergebnis.teams.filter((t) => t.bonus).map((t) => { const tm = st.teams?.find((x) => x.id === t.team); return tm ? `<li style="--team:${TEAMFARBEN[tm.farbe].hex}"><span>${esc(tm.name)}</span><b>+${t.bonus}</b></li>` : ""; }).join("")}</ol>` : ""}`;
   } else if (ms.art === "geschenke") {
     const rang = Object.entries(ms.punkte || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
@@ -358,7 +528,7 @@ function spielAnzeige(nurZeit = false) {
     const ichDrin = ms.teilnehmer.includes(app.ich) && !ms.raus.includes(app.ich);
     inhalt = `<p class="ms-regel">Bleib auf der Eisscholle. Sie schmilzt. Schubs die anderen runter.</p><p class="ms-meine">Noch auf dem Eis: <b>${drauf}</b>${ms.teilnehmer.includes(app.ich) ? (ichDrin ? " · du auch" : " · du bist raus") : ""}</p>`;
   }
-  const key = JSON.stringify([ms.id, ms.phase, ms.punkte, ms.raus, ms.ergebnis ? 1 : 0, st.teams?.length]);
+  const key = JSON.stringify([ms.id, ms.phase, ms.punkte, ms.raus, ms.ergebnis ? 1 : 0, st.teams?.length, sl?.takt, sl?.runde, sl?.schlitten?.map((q) => q.p)]);
   if (box.__key === key) return;
   box.__key = key;
   box.hidden = false;
@@ -368,7 +538,7 @@ function spielAnzeige(nurZeit = false) {
 // ── Effekte ────────────────────────────────────────────────
 function folge(ziel) {
   if (!app.folgen && !BEAMER) {
-    if (ziel !== app.ansicht) { const p = $(`[data-reiterpunkt="${ziel}"]`); if (p) p.hidden = false; }
+    neuAuf(ziel);
     return;
   }
   if (ziel === "team" && !app.stand?.teams?.some((t) => t.mitglieder.includes(app.ich))) ziel = "buehne";
@@ -379,6 +549,7 @@ function folge(ziel) {
 
 function effekt(m) {
   app.buehne.fx(m);
+  app.welt.fx(m);
   switch (m.art) {
     case "folgen": folge(m.ziel); if (!m.leise) spiele("wusch"); break;
     case "kapitel": spiele("glocke"); folge(m.ziel || "buehne"); break;
@@ -390,7 +561,23 @@ function effekt(m) {
     case "aufdecken": spiele(m.stufe === 0 ? "klick" : m.stufe === 1 ? "stempel" : "trommel"); break;
     case "stifte": spiele("stifte"); break;
     case "platsch": app.welt.platsch(m.p); if (m.p === app.ich) meldung("Platsch! Du bist im Wasser gelandet."); break;
-    case "spielEnde": spiele("jubel"); break;
+    case "spielEnde": spiele("jubel"); melodie(false); break;
+    case "bereit": spiele("tusch"); break;
+    case "schlittenStopp": melodie(false); break;
+    case "bsLos": spiele("los"); break;
+    case "bsTipp": spiele("piep"); break;
+    case "raum": case "hauptraum": break; // Hinweis kommt über den Stand (rufPruefen)
+    case "spielLink": spiele("glocke"); app.neuAuf?.("buehne"); meldung("Neuer Spiel-Link – auf der Bühne anklicken.", 5000); break;
+    case "weltreise": {
+      spiele("tusch");
+      const t = app.stand?.teams?.find((x) => x.id === m.team);
+      const meins = t?.mitglieder.includes(app.ich);
+      if (m.p === app.ich) { app.vibrieren(120); meldung(`Du warst am nächsten dran! +${m.n} für ${t?.name || "dein Team"}`, 5000); }
+      else if (meins) meldung(`${app.person(m.p)?.name || "Jemand"} holt +${m.n} für euer Team!`, 4000);
+      if (app.ansicht === "buehne" && meins) konfetti(undefined, 120);
+      app.neuAuf?.("buehne");
+      break;
+    }
   }
 }
 
@@ -414,33 +601,114 @@ app.stimme = (i) => {
 };
 app.buzz = () => { app.netz.sende({ t: "bz" }); spiele("buzz"); };
 
+// ── Black Stories: Bewertung mit Daumen ─────────────────────
+app.bewertungVon = (runde) => { try { return Number(sessionStorage.getItem("wf-bw-" + runde)) || 0; } catch { return app.bewertungen?.[runde] || 0; } };
+app.bewerten = (runde, n) => {
+  (app.bewertungen ||= {})[runde] = n;
+  try { sessionStorage.setItem("wf-bw-" + runde, String(n)); } catch {}
+  app.netz.sende({ t: "bw", r: n });
+  spiele(n >= 4 ? "ja" : n <= 2 ? "nein" : "egal");
+  app.buehne.update(app.stand);
+  const box = $("[data-bwbox]");
+  if (box) {
+    box.querySelector(".bw__karte").innerHTML = `<p class="bw__danke">Danke!</p><p class="mono">${esc(DAUMEN_TEXT[n - 1])} – du kannst es auf der Bühne noch ändern.</p>`;
+    setTimeout(() => { box.classList.add("ruf--weg"); setTimeout(() => box.remove(), 250); }, 1100);
+  }
+};
+
+function bewertungPruefen(st) {
+  if (BEAMER || VORSCHAU || !st.karten) return;
+  const kt = st.karten;
+  const r = kt.runden.find((x) => x.id === kt.aktiv);
+  const offen = $("[data-bwbox]");
+  const ichTeam = st.teams?.find((x) => x.mitglieder.includes(app.ich))?.id;
+  const zeigen = r && r.phase === "bewertung" && app.ich && ichTeam !== r.team && !app.bewertungVon(r.id) && !app.bwWeg?.[r.id];
+  if (!zeigen) { if (offen && !offen.querySelector(".bw__danke")) offen.remove(); return; }
+  if (offen?.dataset.bwbox === r.id) return;
+  offen?.remove();
+  const t = st.teams?.find((x) => x.id === r.team);
+  const box = document.createElement("div");
+  box.className = "ruf bw";
+  box.dataset.bwbox = r.id;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", "Bewertung");
+  if (t) box.style.setProperty("--ruf", TEAMFARBEN[t.farbe % TEAMFARBEN.length].hex);
+  box.innerHTML = `<div class="ruf__karte bw__karte">
+      <p class="mono ruf__kopf">Black Stories · ${r.geloest ? "gelöst" : "nicht gelöst"}</p>
+      <h2 class="ruf__titel bw__titel">Wie gut hat ${esc(t?.name || "das Team")} gerätselt?</h2>
+      ${daumenHtml(0)}
+      <button class="knopf knopf--leise ruf__zu" data-bw-zu>Nicht bewerten</button>
+    </div>`;
+  box.querySelectorAll("[data-bw]").forEach((b) => b.addEventListener("click", () => app.bewerten(r.id, Number(b.dataset.bw))));
+  box.querySelector("[data-bw-zu]").addEventListener("click", () => { (app.bwWeg ||= {})[r.id] = true; box.remove(); });
+  document.body.appendChild(box);
+  spiele("glocke");
+}
+
 // ── Musik synchron ─────────────────────────────────────────
+function musikAus() {
+  clearTimeout(app.musikTimer);
+  if (app.audio) { app.audio.pause(); app.audio = null; }
+  spotify.stopp();
+  app.musikJetzt = null;
+  $("[data-tonsperre]").hidden = true;
+}
+
 function musik(m) {
-  if (m.aktion === "stop") {
-    app.audio?.pause();
-    app.musikJetzt = null;
-    app.buehne.update(app.stand);
+  musikAus();
+  if (m.aktion === "stop") { app.buehne.update(app.stand); return; }
+  const fertig = () => { if (app.musikJetzt?.frage === m.frage) { app.musikJetzt = null; app.buehne.update(app.stand); } };
+  app.musikJetzt = { k: m.k, frage: m.frage, quelle: m.spotify ? "spotify" : "mp3", start: m.start, dauer: m.dauer || 0 };
+  app.buehne.update(app.stand);
+  if (m.spotify) {
+    if (stumm) { meldung("Dein Ton ist aus – die Musik läuft gerade bei den anderen."); return; }
+    spotify.spiele(m.spotify, {
+      start: m.start, ab: m.ab || 0, dauer: m.dauer || 0, jetzt: () => app.netz.jetzt(), ende: fertig,
+      blockiert: () => { if (app.musikJetzt?.frage === m.frage) { app.musikSperre = "spotify"; $("[data-tonsperre]").hidden = false; } },
+    });
     return;
   }
-  app.audio?.pause();
   const a = new Audio(m.url);
   a.preload = "auto";
   a.muted = stumm;
   app.audio = a;
-  app.musikJetzt = { k: m.k, frage: m.frage };
+  app.musikSperre = "mp3";
+  const ab = m.ab || 0;
+  // schon vorher an die Startstelle springen, damit dort gepuffert wird
+  if (ab > 0) a.addEventListener("loadedmetadata", () => { if (a.paused && a.currentTime < ab) a.currentTime = ab; }, { once: true });
   const los = () => {
-    const spaet = (app.netz.jetzt() - m.start) / 1000;
-    if (spaet > 0.15 && Number.isFinite(a.duration) && spaet < a.duration) a.currentTime = spaet;
+    if (app.audio !== a) return;
+    const spaet = Math.max(0, (app.netz.jetzt() - m.start) / 1000);
+    const ziel = ab + spaet;
+    const setze = () => { if (ziel > 0.15 && (!Number.isFinite(a.duration) || ziel < a.duration)) a.currentTime = ziel; };
+    if (a.readyState >= 1) setze(); else a.addEventListener("loadedmetadata", setze, { once: true });
+    a.volume = 1;
     a.play().then(() => { $("[data-tonsperre]").hidden = true; }).catch(() => { $("[data-tonsperre]").hidden = false; });
+    if (m.dauer > 0) {
+      const rest = (m.dauer - spaet) * 1000;
+      // sanft ausblenden in der letzten Sekunde
+      app.musikTimer = setTimeout(() => {
+        if (app.audio !== a) return;
+        const t0 = performance.now();
+        const blende = () => {
+          if (app.audio !== a) return;
+          const x = (performance.now() - t0) / 900;
+          if (x >= 1) { a.pause(); fertig(); return; }
+          a.volume = Math.max(0, 1 - x);
+          requestAnimationFrame(blende);
+        };
+        blende();
+      }, Math.max(0, rest - 900));
+    }
   };
   const warte = m.start - app.netz.jetzt();
   if (warte > 0) setTimeout(los, warte); else los();
-  a.addEventListener("ended", () => { if (app.audio === a) { app.musikJetzt = null; app.buehne.update(app.stand); } });
-  app.buehne.update(app.stand);
+  a.addEventListener("ended", () => { if (app.audio === a) fertig(); });
 }
 
 app.hoerprobe = (url) => {
-  app.audio?.pause();
+  musikAus();
   const a = new Audio(url);
   a.muted = stumm;
   app.audio = a;
@@ -474,6 +742,7 @@ function baueIch(root) {
             <li><b>Leinwand</b> – alle malen zusammen. Ein Pixel, dann kurz warten.</li>
           </ul>
         </details>
+        <section class="ich__karten" data-ichkarten hidden></section>
         <p class="ich__abmelden"><button class="knopf knopf--leise" data-abmelden>Abmelden</button></p>
       </div>
     </div>`;
@@ -533,6 +802,28 @@ function ichAktualisieren() {
     g.drawImage(avatarSprite(p.farbe, c.dataset.extracanvas, 0, true), 0, 0, c.width, c.height);
   });
   zeichneIch(0);
+  ichKarten(root);
+}
+
+// Black Stories: eigener QR-Code zum Hochladen der Karten vom Handy
+function ichKarten(root) {
+  const box = root.querySelector("[data-ichkarten]");
+  const st = app.stand;
+  const k = st?.programm?.find((x) => x.art === "stories");
+  const an = !!(k && st.karten && st.karten.modus !== "digital" && app.karteToken);
+  box.hidden = !an;
+  if (!an) return;
+  const meine = st.karten.liste.filter((c) => c.p === app.ich).length;
+  const key = app.karteToken + ":" + meine;
+  if (box.__key === key) return;
+  box.__key = key;
+  box.innerHTML = `<div class="ich__qr">${qrSvg(`${location.origin}/karte#${app.karteToken}`, { rand: 2 })}</div>
+    <div class="ich__kartentext">
+      <p class="mono">Black Stories · deine Karten</p>
+      <h2>Kennst du das Spiel?</h2>
+      <p>Dann scanne den Code mit dem Handy und fotografiere bis zu 3 Karten – <b>nur die Vorderseite</b>. Du liest sie später vor, ein anderes Team rät.</p>
+      <p class="mono">${meine ? `Du hast ${meine} von 3 geschickt.` : "Noch keine geschickt."} Der Code gehört nur dir.</p>
+    </div>`;
 }
 
 start();

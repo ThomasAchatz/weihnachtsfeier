@@ -4,7 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import { VORLAGE } from "./vorlage.js";
 import {
   LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, EXTRAS, EMOTES,
-  ORTE, WELT, aufSee, frei, zufallsplatz, aehnlich, TEMPO, eisSchrumpf,
+  ORTE, WELT, aufSee, frei, zufallsplatz, aehnlich, TEMPO, eisSchrumpf, SCHLITTEN, BS, bsAuswertung, DAUER,
 } from "../public/js/gemeinsam.js";
 
 const JSONH = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
@@ -26,6 +26,14 @@ const sichereUrl = (u) => {
   if (/^\/(beispiel|medien)\/[\w.\-]+$/.test(u)) return u;
   return "";
 };
+// Spotify: Link oder URI auf einen Titel → „spotify:track:ID“
+const spotifyUri = (u) => {
+  const m = String(u ?? "").trim().match(/(?:open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/|spotify:track:)([A-Za-z0-9]{22})/);
+  return m ? `spotify:track:${m[1]}` : "";
+};
+const ALTER_STORYTEXT = "Eine rätselhafte Geschichte, eine Lösung. Ihr fragt, die Spielleitung antwortet nur mit Ja, Nein oder Egal.";
+const MEDIEN_MAX = 10 * 1024 * 1024;
+const TEIL = 1024 * 1024;
 const b64 = (u8) => {
   let s = "";
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
@@ -59,6 +67,12 @@ function neuerStand() {
     finale: { stufe: 0 },
     statistik: {},
     beitretenOffen: true,
+    bsModus: "karten",
+    karten: { liste: [], runden: [], aktiv: null, aufgedeckt: false },
+    weltreise: {},
+    raumRuf: null,
+    hauptraumRuf: null,
+    spielLinkNeu: null,
   };
 }
 
@@ -85,12 +99,14 @@ export class Feier extends DurableObject {
     const sql = this.ctx.storage.sql;
     sql.exec(`CREATE TABLE IF NOT EXISTS medien (id TEXT PRIMARY KEY, typ TEXT, name TEXT, groesse INTEGER, t INTEGER, daten BLOB)`);
     sql.exec(`CREATE TABLE IF NOT EXISTS pixel (n INTEGER PRIMARY KEY AUTOINCREMENT, i INTEGER, c INTEGER, p INTEGER, t INTEGER)`);
+    sql.exec(`CREATE TABLE IF NOT EXISTS medien_teile (id TEXT, n INTEGER, daten BLOB, PRIMARY KEY (id, n))`);
     const [inhalt, stand, leute, lw, lwWer, zaehler, nr] = await Promise.all([
       this.ctx.storage.get("inhalt"), this.ctx.storage.get("stand"), this.ctx.storage.get("leute"),
       this.ctx.storage.get("lw"), this.ctx.storage.get("lwWer"), this.ctx.storage.get("zaehler"), this.ctx.storage.get("nr"),
     ]);
-    this.inhalt = inhalt || structuredClone(VORLAGE);
+    this.inhalt = inhalt ? this.migriere(inhalt) : structuredClone(VORLAGE);
     this.s = Object.assign(neuerStand(), stand || {});
+    this.sperren = new Map();
     this.leute = leute || {};
     const n = LEINWAND.b * LEINWAND.h;
     this.lw = lw instanceof Uint8Array && lw.length === n ? lw : new Uint8Array(n);
@@ -99,6 +115,20 @@ export class Feier extends DurableObject {
     this.nr = nr || Object.values(this.leute).reduce((m, p) => Math.max(m, p.nr || 0), 0);
     this.bots = new Map();
     for (const p of Object.values(this.leute)) if (p.bot) this.botStarten(p.id);
+  }
+
+  // Gespeicherte Inhalte auf den neuen Ablauf bringen (Auslosung vor Black Stories),
+  // ohne eingetragene Fragen, Räume oder Texte anzufassen.
+  migriere(i) {
+    if ((i.version || 1) >= 2) return i;
+    const p = Array.isArray(i.programm) ? i.programm : [];
+    const ti = p.findIndex((k) => k.art === "teams"), si = p.findIndex((k) => k.art === "stories");
+    if (ti > si && si >= 0) { const [t] = p.splice(ti, 1); p.splice(si, 0, t); }
+    for (const k of p) if (k.art === "stories" && k.text === ALTER_STORYTEXT) k.text = VORLAGE.programm.find((x) => x.art === "stories").text;
+    i.hauptraum ||= { name: "Hauptraum", url: "" };
+    i.version = 2;
+    this.ctx.storage.put("inhalt", i);
+    return i;
   }
 
   speichereStand() {
@@ -164,13 +194,14 @@ export class Feier extends DurableObject {
     if (p === "/api/beitreten" && request.method === "POST") return this.beitreten(request);
     if (p === "/api/leinwand" && request.method === "GET") return json(this.leinwandDaten());
     if (p === "/api/verlauf" && request.method === "GET") return this.verlauf();
-    if (p.startsWith("/medien/") && request.method === "GET") return this.medium(p.slice(8));
+    if (p.startsWith("/medien/") && (request.method === "GET" || request.method === "HEAD")) return this.medium(p.slice(8), request);
+    if (p === "/api/karte" || p.startsWith("/api/karte/")) return this.karteApi(request, p);
     if (p.startsWith("/api/admin/")) {
       if (!(await this.adminOk(request.headers.get("x-admin")))) return json({ fehler: "Das Passwort stimmt nicht." }, 401);
       if (p === "/api/admin/medien" && request.method === "POST") return this.hochladen(request, url);
       if (p === "/api/admin/medien" && request.method === "GET") return json({ medien: this.medienListe() });
       if (p.startsWith("/api/admin/medien/") && request.method === "DELETE") {
-        this.ctx.storage.sql.exec("DELETE FROM medien WHERE id = ?", p.split("/").pop());
+        this.loescheMedium(p.split("/").pop());
         return json({ ok: true });
       }
     }
@@ -357,6 +388,7 @@ export class Feier extends DurableObject {
         this.anAlle({ t: "s", von: pid, an: m.an, vx, vy });
         this.stat(pid, "schubser");
         this.geschenkVerlieren(m.an);
+        this.vomSchlitten(m.an, pid);
         this.botGeschubst(m.an, vx, vy);
         return;
       }
@@ -418,6 +450,18 @@ export class Feier extends DurableObject {
       }
       case "g": return this.geschenkNehmen(pid, m.id, m);
       case "raus": return this.eisRaus(pid);
+      case "sl": return this.schlittenNehmen(pid, m.id, m);
+      case "kt": return this.sende(ws, { t: "kt", token: this.karteToken(pid) });
+      case "bw": {
+        const r = this.bsAktiv();
+        const n = Math.round(zahl(m.r, 0, 5, 0));
+        if (!r || r.phase !== "bewertung" || n < 1) return;
+        if (this.teamVon(pid)?.id === r.team) return;
+        r.bewertungen[pid] = n;
+        this.geaendert();
+        return;
+      }
+      case "tippt": return this.tippt(ws, pid, m);
     }
   }
 
@@ -470,7 +514,7 @@ export class Feier extends DurableObject {
 
   // ───────────────────────── Medien ─────────────────────────
   medienListe() {
-    return this.ctx.storage.sql.exec("SELECT id, typ, name, groesse, t FROM medien ORDER BY t DESC").toArray();
+    return this.ctx.storage.sql.exec("SELECT id, typ, name, groesse, t FROM medien WHERE name NOT LIKE 'karte:%' ORDER BY t DESC").toArray();
   }
 
   async hochladen(request, url) {
@@ -479,18 +523,123 @@ export class Feier extends DurableObject {
       return json({ fehler: "Nur Bilder (PNG, JPG, WebP, GIF, SVG) oder Audio (MP3, WAV, OGG, M4A)." }, 400);
     }
     const daten = new Uint8Array(await request.arrayBuffer());
-    if (daten.length > 1_900_000) return json({ fehler: "Die Datei ist zu groß (höchstens 1,9 MB). Bitte kürzen oder verkleinern." }, 413);
-    const id = zufallsId(20);
-    const name = zeile(url.searchParams.get("name") || "", 80);
-    this.ctx.storage.sql.exec("INSERT INTO medien (id, typ, name, groesse, t, daten) VALUES (?, ?, ?, ?, ?, ?)", id, typ, name, daten.length, Date.now(), daten);
-    return json({ id, url: `/medien/${id}`, typ, name, groesse: daten.length });
+    if (daten.length > MEDIEN_MAX) return json({ fehler: "Die Datei ist zu groß (höchstens 10 MB). Bitte kürzen oder verkleinern." }, 413);
+    const id = this.speichereMedium(typ, zeile(url.searchParams.get("name") || "", 80), daten);
+    return json({ id, url: `/medien/${id}`, typ, name: zeile(url.searchParams.get("name") || "", 80), groesse: daten.length });
   }
 
-  medium(id) {
+  // Große Dateien liegen in Stücken zu 1 MB (eine SQLite-Zeile darf höchstens 2 MB groß sein).
+  speichereMedium(typ, name, daten) {
+    const id = zufallsId(20);
+    const sql = this.ctx.storage.sql;
+    sql.exec("INSERT INTO medien (id, typ, name, groesse, t, daten) VALUES (?, ?, ?, ?, ?, ?)", id, typ, name, daten.length, Date.now(), new Uint8Array(0));
+    for (let n = 0, o = 0; o < daten.length; n++, o += TEIL) sql.exec("INSERT INTO medien_teile (id, n, daten) VALUES (?, ?, ?)", id, n, daten.subarray(o, o + TEIL));
+    return id;
+  }
+
+  loescheMedium(id) {
+    this.ctx.storage.sql.exec("DELETE FROM medien WHERE id = ?", id);
+    this.ctx.storage.sql.exec("DELETE FROM medien_teile WHERE id = ?", id);
+  }
+
+  medium(id, request) {
     if (!/^[a-z0-9]{10,40}$/.test(id)) return new Response("Nicht gefunden", { status: 404 });
-    const z = this.ctx.storage.sql.exec("SELECT typ, daten FROM medien WHERE id = ?", id).toArray()[0];
+    const sql = this.ctx.storage.sql;
+    const z = sql.exec("SELECT typ, groesse, daten FROM medien WHERE id = ?", id).toArray()[0];
     if (!z) return new Response("Nicht gefunden", { status: 404 });
-    return new Response(z.daten, { headers: { "content-type": z.typ, "cache-control": "private, max-age=86400" } });
+    let daten = new Uint8Array(z.daten || new ArrayBuffer(0));
+    if (!daten.length) {
+      const teile = sql.exec("SELECT daten FROM medien_teile WHERE id = ? ORDER BY n", id).toArray();
+      daten = new Uint8Array(z.groesse || teile.reduce((s2, t) => s2 + t.daten.byteLength, 0));
+      let o = 0;
+      for (const t of teile) { const u = new Uint8Array(t.daten); daten.set(u, o); o += u.length; }
+    }
+    const kopf = { "content-type": z.typ, "cache-control": "private, max-age=86400", "accept-ranges": "bytes" };
+    // Bereichsanfragen, damit der Browser in langen Liedern springen kann
+    const bereich = request?.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
+    if (bereich && daten.length) {
+      let von = bereich[1] === "" ? Math.max(0, daten.length - Number(bereich[2])) : Number(bereich[1]);
+      let bis = bereich[1] !== "" && bereich[2] !== "" ? Math.min(daten.length - 1, Number(bereich[2])) : daten.length - 1;
+      if (von >= daten.length || von > bis) return new Response(null, { status: 416, headers: { "content-range": `bytes */${daten.length}` } });
+      return new Response(request.method === "HEAD" ? null : daten.slice(von, bis + 1), { status: 206, headers: { ...kopf, "content-range": `bytes ${von}-${bis}/${daten.length}`, "content-length": String(bis - von + 1) } });
+    }
+    return new Response(request?.method === "HEAD" ? null : daten, { headers: { ...kopf, "content-length": String(daten.length) } });
+  }
+
+  // ───────────────────────── Black Stories: Karten vom Handy ─────────────────────────
+  async karteApi(request, p) {
+    const token = request.headers.get("x-karte") || "";
+    const person = token.length >= 12 ? Object.values(this.leute).find((x) => x.karte && x.karte === token) : null;
+    if (!person) return json({ fehler: "Dieser Code gilt nicht mehr. Bitte den QR-Code am Rechner neu scannen." }, 401);
+    const k = this.s.karten;
+    const meine = () => k.liste.filter((c) => c.p === person.id).map((c) => ({ id: c.id, bild: c.bild, t: c.t, gespielt: k.runden.some((r) => r.karte === c.id) }));
+    if (request.method === "GET" && p === "/api/karte") {
+      return json({ name: person.name, karten: meine(), max: BS.maxKarten, team: this.s.teamsSichtbar ? this.teamVon(person.id)?.name || null : null });
+    }
+    if (request.method === "POST" && p === "/api/karte") {
+      const typ = (request.headers.get("content-type") || "").split(";")[0].trim();
+      if (!/^image\/(png|jpeg|webp)$/.test(typ)) return json({ fehler: "Bitte ein Foto (JPG, PNG oder WebP) schicken." }, 400);
+      if (k.liste.filter((c) => c.p === person.id).length >= BS.maxKarten) return json({ fehler: `Höchstens ${BS.maxKarten} Karten pro Person.` }, 400);
+      const daten = new Uint8Array(await request.arrayBuffer());
+      if (daten.length > 4 * 1024 * 1024) return json({ fehler: "Das Foto ist zu groß." }, 413);
+      if (daten.length < 2000) return json({ fehler: "Das Foto ist leer." }, 400);
+      const id = this.speichereMedium(typ, `karte:${person.id}`, daten);
+      k.liste.push({ id, p: person.id, bild: `/medien/${id}`, t: Date.now() });
+      this.anAdmins({ t: "info", text: `${person.name} hat eine Black-Stories-Karte geschickt.` });
+      this.geaendert();
+      return json({ ok: true, karten: meine() });
+    }
+    if (request.method === "DELETE" && p.startsWith("/api/karte/")) {
+      const id = p.split("/").pop();
+      const c = k.liste.find((x) => x.id === id && x.p === person.id);
+      if (!c) return json({ fehler: "Karte nicht gefunden." }, 404);
+      if (k.runden.some((r) => r.karte === id)) return json({ fehler: "Diese Karte wurde schon gespielt." }, 400);
+      k.liste = k.liste.filter((x) => x.id !== id);
+      this.loescheMedium(id);
+      this.geaendert();
+      return json({ ok: true, karten: meine() });
+    }
+    return json({ fehler: "Nicht gefunden." }, 404);
+  }
+
+  karteToken(pid) {
+    const p = this.leute[pid];
+    if (!p) return null;
+    if (!p.karte) { p.karte = zufallsId(18); this.speichereLeute(); }
+    return p.karte;
+  }
+
+  // Laufende Zeit einer Runde (ohne Strafzeit)
+  bsLauf(r, jetzt = Date.now()) { return (r.lauf || 0) + (r.phase === "laeuft" && r.start ? jetzt - r.start : 0); }
+
+  bsAktiv() { const k = this.s.karten; return k.aktiv ? k.runden.find((r) => r.id === k.aktiv) || null : null; }
+
+  bsStopp(r, geloest, grund = "") {
+    if (!r || (r.phase !== "laeuft" && r.phase !== "pause" && r.phase !== "bereit")) return;
+    r.zeit = Math.min(BS.limit, this.bsLauf(r));
+    r.lauf = r.zeit;
+    r.start = null;
+    r.geloest = !!geloest;
+    r.phase = "bewertung";
+    r.grund = grund;
+    r.bewertungen ||= {};
+    this.anAlle({ t: "fx", art: geloest ? "jubel" : "loesung", bs: true });
+    this.planeAlarm();
+  }
+
+  kartenOeffentlich() {
+    const k = this.s.karten;
+    const gespielt = new Set(k.runden.map((r) => r.karte));
+    const erg = k.aufgedeckt ? bsAuswertung(k.runden) : null;
+    return {
+      modus: this.s.bsModus || "karten",
+      liste: k.liste.map((c, i) => ({ id: c.id, nr: i + 1, p: c.p, gespielt: gespielt.has(c.id), bild: gespielt.has(c.id) ? c.bild : null })),
+      runden: k.runden.map((r) => ({
+        id: r.id, karte: r.karte, team: r.team, phase: r.phase, start: r.start, lauf: r.lauf || 0, tipps: r.tipps || 0,
+        geloest: r.geloest ?? null, zeit: r.zeit ?? null, grund: r.grund || "", stimmen: Object.keys(r.bewertungen || {}).length,
+      })),
+      aktiv: k.aktiv, aufgedeckt: !!k.aufgedeckt, ergebnis: erg, limit: BS.limit, strafe: BS.strafe,
+    };
   }
 
   // ───────────────────────── Hilfen Inhalt/Stand ─────────────────────────
@@ -529,6 +678,11 @@ export class Feier extends DurableObject {
       } else if (k.art === "spiel") {
         const p = this.s.spiel[k.id] || {};
         for (const t of this.s.teams) if (typeof p[t.id] === "number") { erg[t.id].runden[k.id] = p[t.id]; erg[t.id].gesamt += p[t.id]; }
+        for (const e of this.s.weltreise?.[k.id] || []) if (erg[e.team]) { erg[e.team].runden[k.id] = (erg[e.team].runden[k.id] || 0) + e.n; erg[e.team].gesamt += e.n; }
+      } else if (k.art === "stories" && k === this.inhalt.programm.find((x) => x.art === "stories")) {
+        if (!alles && !this.s.karten?.aufgedeckt) continue;
+        const bs = bsAuswertung(this.s.karten?.runden);
+        for (const t of this.s.teams) if (bs[t.id]) { erg[t.id].runden[k.id] = bs[t.id].gesamt; erg[t.id].gesamt += bs[t.id].gesamt; }
       }
     }
     for (const e of this.s.extra) if (erg[e.team]) { erg[e.team].extra += e.n; erg[e.team].gesamt += e.n; }
@@ -537,7 +691,7 @@ export class Feier extends DurableObject {
 
   kapitelOeffentlich(k, nr) {
     const status = this.s.status[k.id] || "zu";
-    const o = { id: k.id, nr, art: k.art, titel: k.titel, untertitel: k.untertitel || "", status };
+    const o = { id: k.id, nr, art: k.art, titel: k.titel, untertitel: k.untertitel || "", status, dauer: k.dauer || DAUER[k.art] || 10 };
     if (status === "zu") return o;
     o.text = k.text || "";
     if (k.art === "ankommen" && k.umfrage) {
@@ -558,6 +712,7 @@ export class Feier extends DurableObject {
       } : null;
       o.karte = st.karte; o.fragen = st.fragen; o.letzter = st.letzter || null;
       o.erledigt = k.stories.filter((s) => st.geloest[s.id] !== undefined).map((s) => ({ titel: s.titel, von: st.geloest[s.id] }));
+      o.modus = this.s.bsModus || "karten";
     }
     if (k.art === "teams") o.anzahl = k.anzahl || 4;
     if (k.art === "quiz") {
@@ -569,8 +724,8 @@ export class Feier extends DurableObject {
       if (q.phase !== "zu") {
         const ant = this.s.antworten[k.id] || {}, pkt = this.s.punkte[k.id] || {};
         o.fragen = (k.fragen || []).map((f, i) => {
-          const x = { id: f.id, text: f.text, bild: f.bild || "", audio: f.audio || "", punkte: f.punkte || 1, hinweis: f.hinweis || "" };
-          if (this.sichtbar(k, i, 1)) x.antwort = f.antwort;
+          const x = { id: f.id, text: f.text, bild: f.bild || "", audio: f.audio || "", punkte: f.punkte || 1, hinweis: f.hinweis || "", spotify: !!f.spotify };
+          if (this.sichtbar(k, i, 1)) { x.antwort = f.antwort; if (f.spotify) x.spotifyUri = f.spotify; }
           if (this.sichtbar(k, i, 2)) x.ergebnisse = this.s.teams.map((t) => ({ team: t.id, v: ant[t.id]?.[f.id]?.v || "", n: pkt[t.id]?.[f.id] ?? null }));
           return x;
         });
@@ -582,6 +737,8 @@ export class Feier extends DurableObject {
     if (k.art === "spiel") {
       o.links = (k.links || []).filter((l) => l.url);
       o.punkte = this.s.spiel[k.id] || {};
+      o.weltreise = this.s.weltreise?.[k.id] || [];
+      o.linkNeu = this.s.spielLinkNeu?.k === k.id ? this.s.spielLinkNeu.t : null;
     }
     return o;
   }
@@ -608,7 +765,10 @@ export class Feier extends DurableObject {
         id: t.id, name: t.name, farbe: t.farbe, flagge: t.flagge, mitglieder: t.mitglieder,
         raum: this.inhalt.raeume?.[i] || null, punkte: pkt[t.id],
       })) : null,
-      minispiel: ms ? { art: ms.art, id: ms.id, phase: ms.phase, start: ms.start, ende: ms.ende, punkte: ms.punkte, raus: ms.raus, teilnehmer: ms.teilnehmer, geschenke: ms.geschenke, zaehltTeams: ms.zaehltTeams, ergebnis: ms.ergebnis || null } : null,
+      minispiel: ms ? { art: ms.art, id: ms.id, phase: ms.phase, start: ms.start, ende: ms.ende, dauer: ms.dauer, punkte: ms.punkte, raus: ms.raus, teilnehmer: ms.teilnehmer, geschenke: ms.geschenke, zaehltTeams: ms.zaehltTeams, ergebnis: ms.ergebnis || null, sl: ms.sl || null } : null,
+      karten: this.kartenOeffentlich(),
+      hauptraum: this.inhalt.hauptraum?.url ? this.inhalt.hauptraum : null,
+      raumRuf: s.raumRuf, hauptraumRuf: s.hauptraumRuf,
       leinwand: s.leinwand,
       finale: s.finale.stufe > 0 ? this.finaleDaten() : { stufe: 0 },
       zeitraffer: s.buehne?.modus === "zeitraffer" ? s.buehne : null,
@@ -634,9 +794,28 @@ export class Feier extends DurableObject {
       preis("schubser", "Abrissbirne", "hat am häufigsten geschubst"),
       preis("pixel", "Pixel-Picasso", "hat die meisten Pixel gemalt"),
       preis("eis", "Eiskönig*in", "hat auf der Eisscholle am längsten durchgehalten"),
+      preis("schlitten", "Schlittenprofi", "hat beim Schlitten-Stopp am häufigsten gewonnen"),
       preis("buzz", "Schnellste Hand", "hatte am häufigsten eine Idee"),
+      this.besteGeschichte(),
     ].filter(Boolean);
     return { stufe: this.s.finale.stufe, rang, auszeichnungen };
+  }
+
+  // Black Stories mit echten Karten: wer hat die am besten bewertete Karte mitgebracht?
+  besteGeschichte() {
+    const kt = this.s.karten;
+    if (this.s.bsModus === "digital" || !kt?.runden?.length) return null;
+    let best = null;
+    for (const r of kt.runden) {
+      const werte = Object.values(r.bewertungen || {}).filter((n) => n >= 1 && n <= 5);
+      if (werte.length < 2) continue;
+      const karte = kt.liste.find((c) => c.id === r.karte);
+      if (!karte || !this.leute[karte.p]) continue;
+      const schnitt = werte.reduce((a, b) => a + b, 0) / werte.length;
+      if (!best || schnitt > best.schnitt) best = { p: karte.p, schnitt };
+    }
+    if (!best) return null;
+    return { titel: "Beste Geschichte", text: "hat die am besten bewertete Black Story mitgebracht", p: best.p, n: `⌀ ${best.schnitt.toFixed(1).replace(".", ",")} Daumen` };
   }
 
   teamTeil(team) {
@@ -691,6 +870,8 @@ export class Feier extends DurableObject {
     if (q.phase !== "fragen") return;
     const f = (k.fragen || []).find((x) => x.id === m.f);
     if (!f) return;
+    const sperre = this.sperren.get(`${team.id}:${k.id}:${f.id}`);
+    if (sperre && sperre.p !== pid && sperre.bis > jetzt) return;
     const v = zeile(m.v, 160);
     const a = ((this.s.antworten[k.id] ||= {})[team.id] ||= {});
     a[f.id] = { v, p: pid, t: jetzt };
@@ -702,24 +883,68 @@ export class Feier extends DurableObject {
     this.speichereStand();
   }
 
-  // ───────────────────────── Minispiele ─────────────────────────
-  minispielStarten(art, dauer, zaehltTeams) {
+  // Feldsperre im Antwortbogen: Wer tippt, hält das Feld; die anderen sehen „Name tippt …“.
+  tippt(ws, pid, m) {
+    const team = this.teamVon(pid);
+    const k = this.kapitel(m.k);
+    if (!team || !k || k.art !== "quiz" || this.quizStand(k.id).phase !== "fragen") return;
+    if (!(k.fragen || []).some((f) => f.id === m.f)) return;
+    const schluessel = `${team.id}:${k.id}:${m.f}`;
     const jetzt = Date.now();
+    const alt = this.sperren.get(schluessel);
+    let nachricht;
+    if (m.aus) {
+      if (!alt || alt.p !== pid) return;
+      this.sperren.delete(schluessel);
+      nachricht = { t: "tippt", k: k.id, f: m.f, p: null, team: team.id };
+    } else {
+      if (alt && alt.p !== pid && alt.bis > jetzt) return this.sende(ws, { t: "tippt", k: k.id, f: m.f, p: alt.p, bis: alt.bis, team: team.id });
+      const neu = !alt || alt.p !== pid || alt.bis <= jetzt;
+      this.sperren.set(schluessel, { p: pid, bis: jetzt + 6000 });
+      if (!neu && jetzt - (alt.gesendet || 0) < 2500) { this.sperren.get(schluessel).gesendet = alt.gesendet; return; }
+      this.sperren.get(schluessel).gesendet = jetzt;
+      nachricht = { t: "tippt", k: k.id, f: m.f, p: pid, bis: jetzt + 6000, team: team.id };
+    }
+    const text = JSON.stringify(nachricht);
+    for (const w of this.sockets()) { const i = this.info(w); if (i.pid && team.mitglieder.includes(i.pid)) this.sende(w, text); }
+  }
+
+  // ───────────────────────── Minispiele ─────────────────────────
+  // Minispiel vorbereiten: alle ins Dorf, Ansage „Macht euch bereit“. Den Countdown startet die Regie.
+  minispielStarten(art, dauer, zaehltTeams) {
     const teilnehmer = [...this.online()];
     if (!teilnehmer.length) throw new Error("Es ist noch niemand online.");
-    const start = jetzt + 4000;
-    const ms = { art, id: zufallsId(6), phase: "countdown", start, ende: start + dauer * 1000, punkte: {}, raus: [], teilnehmer, geschenke: [], zaehltTeams: !!zaehltTeams && this.s.teams.length > 1 };
+    const ms = { art, id: zufallsId(6), phase: "bereit", start: null, ende: null, dauer, punkte: {}, raus: [], teilnehmer, geschenke: [], zaehltTeams: !!zaehltTeams && this.s.teams.length > 1 };
+    if (art === "schlitten") ms.sl = { runde: 0, takt: "warten", bis: null, schlitten: [] };
     this.s.minispiel = ms;
+    this.aufStartplaetze(ms);
+    this.anAlle({ t: "fx", art: "folgen", ziel: "dorf" });
+    this.anAlle({ t: "fx", art: "bereit", spiel: art });
+    this.geaendert();
+    this.planeAlarm();
+  }
+
+  aufStartplaetze(ms) {
     const tp = [];
-    if (art === "eis") {
+    if (ms.art === "eis") {
       const see = ORTE.see;
-      teilnehmer.forEach((pid, i) => {
-        const w = (i / teilnehmer.length) * Math.PI * 2 + Math.random() * 0.3;
+      ms.teilnehmer.forEach((pid, i) => {
+        const w = (i / ms.teilnehmer.length) * Math.PI * 2 + Math.random() * 0.3;
         const r = 0.35 + Math.random() * 0.35;
         tp.push([pid, Math.round(see.x + Math.cos(w) * see.rx * r), Math.round(see.y + Math.sin(w) * see.ry * r)]);
       });
-    } else if (art === "geschenke") {
-      teilnehmer.forEach((pid) => { const p = this.startplatz(pid); tp.push([pid, p.x, p.y]); });
+    } else if (ms.art === "schlitten") {
+      // im Kreis um den Baum
+      ms.teilnehmer.forEach((pid, i) => {
+        for (let v = 0; v < 30; v++) {
+          const w = (i / ms.teilnehmer.length) * Math.PI * 2 + v * 0.21;
+          const r = 46 + (v % 5) * 6;
+          const x = Math.round(ORTE.baum.x + Math.cos(w) * r * 1.5), y = Math.round(ORTE.baum.y + 14 + Math.sin(w) * r * 0.55);
+          if (frei(x, y) && !aufSee(x, y, 1.05)) { tp.push([pid, x, y]); break; }
+        }
+      });
+    } else {
+      ms.teilnehmer.forEach((pid) => { const p = this.startplatz(pid); tp.push([pid, p.x, p.y]); });
     }
     for (const [pid, x, y] of tp) {
       const b = this.bots.get(pid);
@@ -727,7 +952,91 @@ export class Feier extends DurableObject {
       for (const ws of this.sockets()) { const i = this.info(ws); if (i.pid === pid) { Object.assign(i, { x, y, vx: 0, vy: 0 }); ws.serializeAttachment(i); } }
     }
     this.anAlle({ t: "tp", l: tp });
-    this.anAlle({ t: "fx", art: "folgen", ziel: "dorf" });
+  }
+
+  minispielLos() {
+    const ms = this.s.minispiel;
+    if (!ms || ms.phase !== "bereit") throw new Error("Es wartet kein Minispiel auf den Start.");
+    const jetzt = Date.now();
+    // wer inzwischen dazugekommen ist, spielt mit
+    for (const pid of this.online()) if (!ms.teilnehmer.includes(pid)) ms.teilnehmer.push(pid);
+    ms.phase = "countdown";
+    ms.start = jetzt + 4000;
+    ms.ende = ms.art === "schlitten" ? ms.start + 20 * 60 * 1000 : ms.start + (ms.dauer || 60) * 1000;
+    this.aufStartplaetze(ms);
+    this.anAlle({ t: "fx", art: "folgen", ziel: "dorf", leise: true });
+    this.geaendert();
+    this.planeAlarm();
+  }
+
+  // ── Schlitten-Stopp ──
+  schlittenTakt(jetzt) {
+    const ms = this.s.minispiel;
+    const sl = ms.sl;
+    const drin = () => ms.teilnehmer.filter((p) => !ms.raus.includes(p));
+    if (sl.takt === "warten" || sl.takt === "pause") {
+      if (drin().length <= 1) return this.minispielAuswerten();
+      sl.runde += 1;
+      sl.takt = "musik";
+      sl.schlitten = [];
+      sl.bis = jetzt + SCHLITTEN.musikMin + Math.random() * (SCHLITTEN.musikMax - SCHLITTEN.musikMin);
+      this.anAlle({ t: "fx", art: "schlittenMusik", runde: sl.runde });
+    } else if (sl.takt === "musik") {
+      // Musik aus: Schlitten fallen vom Himmel – einer weniger als Leute im Spiel
+      const n = Math.max(1, drin().length - 1);
+      sl.schlitten = [];
+      for (let i = 0; i < n; i++) {
+        let p = null;
+        for (let v = 0; v < 200 && !p; v++) {
+          const x = Math.round(30 + Math.random() * 324), y = Math.round(78 + Math.random() * 74);
+          if (frei(x, y, 7) && !aufSee(x, y, 1.1) && sl.schlitten.every((q) => Math.hypot(q.x - x, q.y - y) > 18)) p = { x, y };
+        }
+        p ||= zufallsplatz();
+        sl.schlitten.push({ id: zufallsId(5), x: p.x, y: p.y, p: null });
+      }
+      sl.takt = "greifen";
+      sl.bis = jetzt + SCHLITTEN.greifen;
+      this.anAlle({ t: "fx", art: "schlittenStopp", runde: sl.runde });
+    } else if (sl.takt === "greifen") {
+      const sitzen = new Set(sl.schlitten.map((q) => q.p).filter(Boolean));
+      const raus = drin().filter((p) => !sitzen.has(p));
+      for (const p of raus) { ms.raus.push(p); this.anAlle({ t: "fx", art: "schlittenRaus", p }); }
+      sl.takt = "pause";
+      sl.bis = jetzt + SCHLITTEN.pause;
+      if (drin().length <= 1) { sl.bis = jetzt + 1200; }
+    }
+    this.geaendert();
+  }
+
+  schlittenNehmen(pid, id, wo) {
+    const ms = this.s.minispiel;
+    if (!ms || ms.art !== "schlitten" || ms.phase !== "laeuft" || ms.sl.takt !== "greifen") return;
+    if (!ms.teilnehmer.includes(pid) || ms.raus.includes(pid)) return;
+    if (ms.sl.schlitten.some((q) => q.p === pid)) return;
+    const q = ms.sl.schlitten.find((x) => x.id === id);
+    if (!q || q.p) return;
+    const pos = wo && Number.isFinite(wo.x) ? wo : this.position(pid);
+    if (pos && Math.hypot(pos.x - q.x, pos.y - q.y) > 16) return;
+    q.p = pid;
+    this.anAlle({ t: "sl+", id, p: pid });
+    const b = this.bots.get(pid);
+    if (b) Object.assign(b, { x: q.x, y: q.y, vx: 0, vy: 0, ziel: null });
+    if (ms.sl.schlitten.every((x) => x.p)) ms.sl.bis = Math.min(ms.sl.bis, Date.now() + SCHLITTEN.nachVoll);
+    this.geaendert();
+    this.planeAlarm();
+  }
+
+  // Wer auf dem Schlitten geschubst wird, fliegt runter – der Schlitten ist wieder frei.
+  vomSchlitten(pid, von = null) {
+    const ms = this.s.minispiel;
+    if (!ms || ms.art !== "schlitten" || ms.phase !== "laeuft" || ms.sl.takt !== "greifen") return;
+    // Nur wer noch mitspielt, darf andere vom Schlitten schubsen (Ausgeschiedene schauen zu).
+    if (von && (!ms.teilnehmer.includes(von) || ms.raus.includes(von))) return;
+    const q = ms.sl.schlitten.find((x) => x.p === pid);
+    if (!q) return;
+    q.p = null;
+    this.anAlle({ t: "sl-", id: q.id, p: pid });
+    ms.sl.bis = Math.max(ms.sl.bis, Date.now() + 1800);
     this.geaendert();
     this.planeAlarm();
   }
@@ -741,6 +1050,11 @@ export class Feier extends DurableObject {
         const x = Math.round(nah.x + Math.cos(w) * r), y = Math.round(nah.y + Math.sin(w) * r * 0.7);
         if (frei(x, y, 5) && !aufSee(x, y, 1.05)) { p = { x, y }; break; }
       }
+    }
+    if (!p && Math.random() < 0.22) {
+      // ab und zu auf dem zugefrorenen See – dort rutscht man
+      const w = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.8, see = ORTE.see;
+      p = { x: Math.round(see.x + Math.cos(w) * see.rx * r), y: Math.round(see.y + Math.sin(w) * see.ry * r) };
     }
     p ||= zufallsplatz();
     const g = { id: zufallsId(5), x: p.x, y: p.y, f: Math.floor(Math.random() * 4) };
@@ -790,7 +1104,9 @@ export class Feier extends DurableObject {
   minispielAuswerten() {
     const ms = this.s.minispiel;
     if (!ms || ms.phase === "ende") return;
+    const warBereit = ms.phase === "bereit" || ms.phase === "countdown";
     ms.phase = "ende";
+    if (warBereit) { this.s.minispiel = null; this.geaendert(); this.planeAlarm(); return; }
     ms.geschenke = [];
     let rang = [];
     if (ms.art === "geschenke") {
@@ -799,8 +1115,9 @@ export class Feier extends DurableObject {
       const uebrig = ms.teilnehmer.filter((p) => !ms.raus.includes(p));
       const n = ms.teilnehmer.length;
       rang = [...uebrig.map((p) => ({ p, n })), ...[...ms.raus].reverse().map((p, i) => ({ p, n: n - uebrig.length - i }))];
-      for (const r of rang.slice(0, 1)) this.stat(r.p, "eis");
+      if (rang[0]) this.stat(rang[0].p, ms.art === "schlitten" ? "schlitten" : "eis");
     }
+    if (ms.sl) { ms.sl.takt = "ende"; ms.sl.schlitten = []; }
     const teams = [];
     if (ms.zaehltTeams) {
       for (const t of this.s.teams) {
@@ -814,7 +1131,7 @@ export class Feier extends DurableObject {
       teams.forEach((t, i) => {
         if (i > 0 && t.n < teams[i - 1].n) platz = i;
         t.bonus = t.n > 0 ? bonus[platz] || 0 : 0;
-        if (t.bonus) this.s.extra.push({ team: t.team, n: t.bonus, grund: ms.art === "geschenke" ? "Geschenkejagd" : "Eisscholle", t: Date.now() });
+        if (t.bonus) this.s.extra.push({ team: t.team, n: t.bonus, grund: { geschenke: "Geschenkejagd", eis: "Eisscholle", schlitten: "Schlitten-Stopp" }[ms.art], t: Date.now() });
       });
     }
     ms.ergebnis = { rang: rang.slice(0, 20), teams };
@@ -832,6 +1149,9 @@ export class Feier extends DurableObject {
     const ms = this.s.minispiel;
     if (ms && ms.phase === "countdown") termine.push(ms.start);
     if (ms && ms.phase === "laeuft") termine.push(ms.ende);
+    if (ms && ms.phase === "laeuft" && ms.sl?.bis) termine.push(ms.sl.bis);
+    const r = this.bsAktiv?.();
+    if (r && r.phase === "laeuft" && r.start) termine.push(r.start + BS.limit - (r.lauf || 0));
     if (termine.length) this.ctx.storage.setAlarm(Math.min(...termine));
     else this.ctx.storage.deleteAlarm();
   }
@@ -852,8 +1172,12 @@ export class Feier extends DurableObject {
         const n = Math.min(30, Math.max(8, ms.teilnehmer.length + 6));
         for (let i = 0; i < n; i++) this.geschenkSpawnen();
       }
+      if (ms.art === "schlitten") { ms.sl.takt = "warten"; this.schlittenTakt(jetzt); }
     }
+    if (ms && ms.phase === "laeuft" && ms.sl?.bis && ms.sl.bis <= jetzt) { this.schlittenTakt(jetzt); geaendert = true; }
     if (ms && ms.phase === "laeuft" && ms.ende <= jetzt) { this.minispielAuswerten(); geaendert = true; }
+    const r = this.bsAktiv();
+    if (r && r.phase === "laeuft" && this.bsLauf(r, jetzt) >= BS.limit) { this.bsStopp(r, false, "Zeit um"); geaendert = true; }
     if (geaendert) this.geaendert();
     this.planeAlarm();
   }
@@ -869,9 +1193,15 @@ export class Feier extends DurableObject {
     if (!this.bots.size) { clearInterval(this.botTimer); this.botTimer = null; return; }
     const dt = 0.2, jetzt = Date.now();
     const ms = this.s.minispiel;
+    const bsR = this.s.karten?.aktiv ? this.bsAktiv() : null;
     for (const [id, b] of this.bots) {
       const person = this.leute[id];
       if (!person) { this.bots.delete(id); continue; }
+      // Testgäste bewerten Black-Stories-Runden mit Daumen (nur fürs Ausprobieren mit Bots)
+      if (bsR && bsR.phase === "bewertung" && !bsR.bewertungen[id] && Math.random() < 0.08 && this.teamVon(id)?.id !== bsR.team) {
+        bsR.bewertungen[id] = 2 + Math.floor(Math.random() * 4);
+        this.geaendert();
+      }
       let ziel = b.ziel;
       if (ms && ms.phase === "laeuft" && ms.art === "geschenke" && ms.geschenke.length) {
         let best = null, bd = 1e9;
@@ -882,7 +1212,26 @@ export class Feier extends DurableObject {
         const schrumpf = eisSchrumpf(ms.start, ms.ende, jetzt);
         if (!aufSee(b.x, b.y, schrumpf)) { this.eisRaus(id); b.ziel = zufallsplatz(); continue; }
         if (!ziel || Math.random() < 0.05) ziel = { x: ORTE.see.x + (Math.random() - 0.5) * ORTE.see.rx * schrumpf, y: ORTE.see.y + (Math.random() - 0.5) * ORTE.see.ry * schrumpf };
-      } else if (ms && ms.phase === "countdown" && ms.teilnehmer.includes(id)) {
+      } else if (ms && ms.phase === "laeuft" && ms.art === "schlitten" && ms.teilnehmer.includes(id) && !ms.raus.includes(id)) {
+        const sl = ms.sl;
+        const meiner = sl.schlitten.find((q) => q.p === id);
+        if (meiner) { ziel = null; b.x = meiner.x; b.y = meiner.y; }
+        else if (sl.takt === "greifen") {
+          b.reaktion ??= jetzt + 400 + Math.random() * 1600;
+          if (jetzt < b.reaktion) ziel = null;
+          else {
+            let best = null, bd = 1e9;
+            for (const q of sl.schlitten) { if (q.p) continue; const d = Math.hypot(q.x - b.x, q.y - b.y); if (d < bd) { bd = d; best = q; } }
+            ziel = best ? { x: best.x, y: best.y } : null;
+            if (best && bd < 8) this.schlittenNehmen(id, best.id);
+          }
+        } else {
+          b.reaktion = null;
+          b.warte -= dt;
+          if (!ziel && b.warte <= 0) ziel = { x: ORTE.baum.x + (Math.random() - 0.5) * 200, y: 90 + Math.random() * 60 };
+          if (ziel && !frei(ziel.x, ziel.y)) ziel = zufallsplatz();
+        }
+      } else if (ms && (ms.phase === "countdown" || ms.phase === "bereit") && ms.teilnehmer.includes(id)) {
         ziel = null; // auf dem Startplatz warten
       } else {
         b.warte -= dt;
@@ -920,6 +1269,7 @@ export class Feier extends DurableObject {
           this.anAlle({ t: "s", von: id, an: nah[0], vx: (dx / d) * 200, vy: (dy / d) * 200 });
           this.stat(id, "schubser");
           this.geschenkVerlieren(nah[0]);
+          this.vomSchlitten(nah[0], id);
           const ziel2 = this.bots.get(nah[0]);
           if (ziel2) { ziel2.x = Math.min(WELT.b - 8, Math.max(8, ziel2.x + (dx / d) * 10)); ziel2.y = Math.min(WELT.h - 6, Math.max(16, ziel2.y + (dy / d) * 8)); }
         }
@@ -1045,6 +1395,88 @@ export class Feier extends DurableObject {
         break;
       }
       case "buzzWeg": s.buzz = m.p ? s.buzz.filter((b) => b.p !== m.p) : []; break;
+      // Black Stories mit echten Karten
+      case "bsModus": s.bsModus = m.modus === "digital" ? "digital" : "karten"; break;
+      case "karteRunde": {
+        const kt = s.karten;
+        const karte = kt.liste.find((c) => c.id === m.karte);
+        const team = s.teams.find((t) => t.id === m.team);
+        if (!karte || !team) throw new Error("Bitte Karte und ratendes Team wählen.");
+        const alt = this.bsAktiv();
+        if (alt && (alt.phase === "laeuft" || alt.phase === "pause")) throw new Error("Es läuft noch eine Runde. Bitte erst beenden.");
+        if (alt && alt.phase === "bewertung") alt.phase = "fertig";
+        // Hat das Team schon geraten? Dann ersetzt die neue Runde die alte (z. B. nach einem Fehlstart).
+        kt.runden = kt.runden.filter((r) => !(r.team === team.id && r.phase === "bereit"));
+        const r = { id: zufallsId(6), karte: karte.id, team: team.id, phase: "bereit", start: null, lauf: 0, tipps: 0, geloest: null, zeit: null, bewertungen: {} };
+        kt.runden.push(r);
+        kt.aktiv = r.id;
+        s.buehne = null;
+        this.anAlle({ t: "fx", art: "karte", bs: true });
+        this.anAlle({ t: "fx", art: "folgen", ziel: "buehne" });
+        break;
+      }
+      case "karteStart": {
+        const r = this.bsAktiv();
+        if (!r || (r.phase !== "bereit" && r.phase !== "pause")) return;
+        r.phase = "laeuft"; r.start = Date.now();
+        if (!r.gestartet) { r.gestartet = Date.now(); this.anAlle({ t: "fx", art: "bsLos" }); }
+        this.planeAlarm();
+        break;
+      }
+      case "kartePause": {
+        const r = this.bsAktiv();
+        if (!r || r.phase !== "laeuft") return;
+        r.lauf = this.bsLauf(r); r.start = null; r.phase = "pause";
+        this.planeAlarm();
+        break;
+      }
+      case "karteTipp": {
+        const r = this.bsAktiv();
+        if (!r || r.phase === "fertig") return;
+        r.tipps = zahl((r.tipps || 0) + (m.n || 1), 0, 20);
+        if ((m.n || 1) > 0) this.anAlle({ t: "fx", art: "bsTipp", n: r.tipps });
+        break;
+      }
+      case "karteEnde": { this.bsStopp(this.bsAktiv(), !!m.geloest); break; }
+      case "karteZeit": {
+        // Korrektur von Hand (z. B. Uhr zu spät gestartet): Sekunden
+        const r = s.karten.runden.find((x) => x.id === m.runde);
+        if (!r) return;
+        const ms2 = zahl(m.sekunden, 0, BS.limit / 1000) * 1000;
+        if (r.phase === "laeuft") { r.lauf = ms2; r.start = Date.now(); } else { r.lauf = ms2; if (r.zeit != null) r.zeit = ms2; }
+        if (m.geloest !== undefined && r.zeit != null) r.geloest = !!m.geloest;
+        this.planeAlarm();
+        break;
+      }
+      case "karteBewertungZu": { const r = this.bsAktiv(); if (r && r.phase === "bewertung") r.phase = "fertig"; break; }
+      case "karteRundeWeg": {
+        const kt = s.karten;
+        kt.runden = kt.runden.filter((r) => r.id !== m.runde);
+        if (kt.aktiv === m.runde) kt.aktiv = null;
+        this.planeAlarm();
+        break;
+      }
+      case "karteAktiv": s.karten.aktiv = s.karten.runden.some((r) => r.id === m.runde) ? m.runde : null; if (s.karten.aktiv) s.buehne = null; break;
+      case "karteLoeschen": {
+        const kt = s.karten;
+        if (kt.runden.some((r) => r.karte === m.karte)) throw new Error("Diese Karte wurde schon gespielt.");
+        kt.liste = kt.liste.filter((c) => c.id !== m.karte);
+        this.loescheMedium(m.karte);
+        break;
+      }
+      case "kartenAufdecken": {
+        const kt = s.karten;
+        const r = this.bsAktiv();
+        if (r && r.phase === "bewertung") r.phase = "fertig";
+        kt.aufgedeckt = !!m.an;
+        if (kt.aufgedeckt) { kt.aktiv = null; s.buehne = { modus: "bsErgebnis", t: Date.now(), k: k?.id || null }; this.anAlle({ t: "fx", art: "folgen", ziel: "buehne" }); }
+        else if (s.buehne?.modus === "bsErgebnis") s.buehne = null;
+        break;
+      }
+      // Teams-Räume und Hauptraum
+      case "raumRuf": s.raumRuf = Date.now(); s.hauptraumRuf = null; this.anAlle({ t: "fx", art: "raum" }); break;
+      case "hauptraumRuf": s.hauptraumRuf = Date.now(); s.raumRuf = null; this.anAlle({ t: "fx", art: "hauptraum" }); break;
+      case "rufWeg": s.raumRuf = null; s.hauptraumRuf = null; break;
       // Teams
       case "teamsSetzen": {
         const liste = Array.isArray(m.teams) ? m.teams.slice(0, 6) : [];
@@ -1138,9 +1570,46 @@ export class Feier extends DurableObject {
       case "musik": {
         const f = (k?.fragen || []).find((x) => x.id === m.frage);
         if (m.aktion === "stop") { this.anAlle({ t: "musik", aktion: "stop" }); return; }
-        if (!f?.audio) throw new Error("Für diese Frage ist kein Audio hinterlegt.");
-        this.anAlle({ t: "musik", aktion: "play", url: f.audio, frage: f.id, k: k.id, start: Date.now() + 1600 });
+        if (!f?.audio && !f?.spotify) throw new Error("Für diese Frage ist kein Lied hinterlegt (MP3 oder Spotify).");
+        const spotify = f.spotify && (m.quelle === "spotify" || !f.audio);
+        this.anAlle({
+          t: "musik", aktion: "play", frage: f.id, k: k.id,
+          url: spotify ? null : f.audio, spotify: spotify ? f.spotify : null,
+          ab: f.audioStart || 0, dauer: f.audioDauer || 0,
+          start: Date.now() + (spotify ? 3500 : 1800),
+        });
         return;
+      }
+      case "spielLink": {
+        if (!k || k.art !== "spiel") throw new Error("Spiel fehlt.");
+        const url = sichereUrl(m.url);
+        if (!url) throw new Error("Bitte einen vollständigen Link mit https:// eintragen.");
+        const i = zahl(m.i, 0, 5, 0);
+        k.links ||= [];
+        k.links[i] = { text: zeile(m.text, 40) || k.links[i]?.text || "Zum Spiel", url };
+        await this.ctx.storage.put("inhalt", this.inhalt);
+        this.anAdmins({ t: "inhalt", inhalt: this.inhalt });
+        s.spielLinkNeu = { k: k.id, t: Date.now() };
+        this.anAlle({ t: "fx", art: "spielLink", k: k.id });
+        break;
+      }
+      case "weltreisePunkt": {
+        if (!k || k.art !== "spiel") return;
+        const p = this.leute[m.p];
+        const team = p && this.teamVon(p.id);
+        if (!team) throw new Error("Diese Person hat kein Team.");
+        const liste = (s.weltreise[k.id] ||= []);
+        const runde = liste.length + 1;
+        const n = zahl(m.n, 1, 10, 2);
+        liste.push({ runde, p: p.id, team: team.id, n, t: Date.now() });
+        this.anAlle({ t: "fx", art: "weltreise", runde, p: p.id, team: team.id, n });
+        break;
+      }
+      case "weltreiseWeg": {
+        const liste = s.weltreise[k?.id] || [];
+        liste.splice(zahl(m.i, 0, liste.length - 1), 1);
+        liste.forEach((e, i) => { e.runde = i + 1; });
+        break;
       }
       case "spielPunkte": {
         if (!k || !s.teams.some((t) => t.id === m.team)) return;
@@ -1156,10 +1625,12 @@ export class Feier extends DurableObject {
       case "extraWeg": s.extra.splice(zahl(m.i, 0, s.extra.length - 1), 1); break;
       // Minispiele
       case "minispiel": {
-        if (!["geschenke", "eis"].includes(m.art)) throw new Error("Unbekanntes Spiel.");
+        if (!["geschenke", "eis", "schlitten"].includes(m.art)) throw new Error("Unbekanntes Spiel.");
+        if (s.minispiel && !["ende"].includes(s.minispiel.phase)) throw new Error("Es läuft schon ein Minispiel.");
         this.minispielStarten(m.art, zahl(m.dauer, 20, 300, 60), m.teams !== false);
         return;
       }
+      case "minispielLos": this.minispielLos(); return;
       case "minispielStopp": {
         if (s.minispiel && s.minispiel.phase !== "ende") this.minispielAuswerten();
         else s.minispiel = null;
@@ -1245,13 +1716,15 @@ export class Feier extends DurableObject {
         break;
       }
       case "vorlage": {
-        this.inhalt = structuredClone(VORLAGE);
+        this.inhalt = this.pruefeInhalt(structuredClone(VORLAGE));
         await this.ctx.storage.put("inhalt", this.inhalt);
         this.anAdmins({ t: "inhalt", inhalt: this.inhalt });
         break;
       }
       case "zuruecksetzen": {
         if (m.was === "abend" || m.was === "alles") {
+          for (const c of s.karten?.liste || []) this.loescheMedium(c.id);
+          this.sperren.clear();
           const behalten = { leinwand: s.leinwand, beitretenOffen: s.beitretenOffen };
           this.s = Object.assign(neuerStand(), m.was === "abend" ? behalten : {});
           this.ctx.storage.deleteAlarm();
@@ -1286,7 +1759,7 @@ export class Feier extends DurableObject {
     const arten = ["ankommen", "stories", "teams", "quiz", "spiel", "finale"];
     const programm = e.programm.slice(0, 20).map((k, i) => {
       const art = arten.includes(k.art) ? k.art : "spiel";
-      const o = { id: eindeutig(k.id, `k${i + 1}`), art, titel: zeile(k.titel, 60) || `Kapitel ${i + 1}`, untertitel: zeile(k.untertitel, 80), text: absatz(k.text, 600) };
+      const o = { id: eindeutig(k.id, `k${i + 1}`), art, titel: zeile(k.titel, 60) || `Kapitel ${i + 1}`, untertitel: zeile(k.untertitel, 80), text: absatz(k.text, 600), dauer: zahl(k.dauer, 0, 120, DAUER[art] || 10) };
       if (art === "ankommen" && k.umfrage) {
         const optionen = (k.umfrage.optionen || []).map((x) => zeile(x, 40)).filter(Boolean).slice(0, 6);
         if (optionen.length >= 2) o.umfrage = { frage: zeile(k.umfrage.frage, 100) || "Wie kommst du heute an?", optionen };
@@ -1310,6 +1783,7 @@ export class Feier extends DurableObject {
           fid.add(id);
           return {
             id, text: absatz(f.text, 400), bild: sichereUrl(f.bild), audio: sichereUrl(f.audio),
+            spotify: spotifyUri(f.spotify), audioStart: zahl(f.audioStart, 0, 900, 0), audioDauer: zahl(f.audioDauer, 0, 300, 0),
             antwort: zeile(f.antwort, 160), alternativen: (f.alternativen || []).map((x) => zeile(x, 80)).filter(Boolean).slice(0, 8),
             punkte: zahl(f.punkte, 0, 10, 1), hinweis: zeile(f.hinweis, 160),
           };
@@ -1324,6 +1798,8 @@ export class Feier extends DurableObject {
       datum: zeile(e.datum, 10),
       beginn: zeile(e.beginn, 5),
       ende: zeile(e.ende, 5),
+      version: 2,
+      hauptraum: { name: zeile(e.hauptraum?.name, 40) || "Hauptraum", url: sichereUrl(e.hauptraum?.url) },
       raeume: Array.from({ length: 6 }, (_, i) => ({ name: zeile(e.raeume?.[i]?.name, 40) || `Raum ${i + 1}`, url: sichereUrl(e.raeume?.[i]?.url) })),
       programm,
     };

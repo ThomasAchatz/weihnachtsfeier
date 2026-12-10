@@ -67,6 +67,15 @@ export const ORTE = {
 
 export const SPAWN = { x: 192, y: 140, r: 26 };
 
+// zweite Rutschfläche: vereiste Pfütze vor der zweiten Hütte
+export const EISFLAECHE = { x: 158, y: 206, rx: 27, ry: 7 };
+
+export function aufEisflaeche(x, y) {
+  const e = EISFLAECHE;
+  const dx = (x - e.x) / e.rx, dy = (y - e.y) / e.ry;
+  return dx * dx + dy * dy <= 1;
+}
+
 // Hindernisse als Rechtecke (Kollision der Füße)
 export const HINDERNISSE = [
   // Beine der Leinwand
@@ -123,6 +132,40 @@ export function zufallsplatz(zufall = Math.random, nichtSee = true) {
   }
   return { x: SPAWN.x, y: SPAWN.y };
 }
+
+// Schlitten-Stopp (Reise nach Jerusalem): Zeiten in Millisekunden
+export const SCHLITTEN = { musikMin: 7000, musikMax: 14000, greifen: 7000, nachVoll: 1600, pause: 3200 };
+
+// Black Stories mit echten Karten
+export const BS = { limit: 5 * 60 * 1000, strafe: 30 * 1000, maxKarten: 3 };
+
+// Punkte für Black Stories: gelöste Runden nach Zeit (inkl. Strafzeit) → 4 · 3 · 2 · 1,
+// nicht gelöst → 0, dazu bis zu +2 aus der Bewertung der anderen (Schnitt 1–5).
+export function bsAuswertung(runden) {
+  const proTeam = new Map();
+  for (const r of runden || []) {
+    if (r.phase !== "bewertung" && r.phase !== "fertig") continue;
+    proTeam.set(r.team, r);
+  }
+  const erg = {};
+  for (const [team, r] of proTeam) {
+    const werte = Object.values(r.bewertungen || {}).filter((n) => n >= 1 && n <= 5);
+    const schnitt = werte.length ? werte.reduce((a, b) => a + b, 0) / werte.length : null;
+    const bonus = schnitt == null ? 0 : Math.min(2, Math.max(0, Math.round(schnitt - 3)));
+    erg[team] = { runde: r.id, geloest: !!r.geloest, zeit: (r.zeit || 0) + (r.tipps || 0) * BS.strafe, tipps: r.tipps || 0, schnitt, stimmen: werte.length, bonus, punkte: 0 };
+  }
+  const geloest = Object.values(erg).filter((e) => e.geloest).sort((a, b) => a.zeit - b.zeit);
+  geloest.forEach((e, i) => {
+    const platz = i > 0 && e.zeit === geloest[i - 1].zeit ? geloest[i - 1].platz : i;
+    e.platz = platz;
+    e.punkte = Math.max(1, 4 - platz);
+  });
+  for (const e of Object.values(erg)) e.gesamt = e.punkte + e.bonus;
+  return erg;
+}
+
+// geplante Dauer je Programmpunkt in Minuten (für die Ablauf-Ansicht)
+export const DAUER = { ankommen: 15, teams: 10, stories: 30, quiz: 15, spiel: 20, finale: 10 };
 
 export const KAPITELARTEN = {
   ankommen: "Ankommen",

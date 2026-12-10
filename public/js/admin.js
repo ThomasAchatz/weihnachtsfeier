@@ -1,7 +1,7 @@
 // Regiepult: steuert den ganzen Abend. Zugang nur mit Passwort (Cloudflare-Geheimnis ADMIN_PASSWORT).
 import { $, $$, esc, zweistellig, dauerText, datumText, setzeBloecke, meldung, frage } from "./ui.js";
 import { Netz } from "./netz.js";
-import { TEAMFARBEN, TEAMNAMEN, PALETTE, LEINWAND, KAPITELARTEN } from "./gemeinsam.js";
+import { TEAMFARBEN, TEAMNAMEN, PALETTE, LEINWAND, KAPITELARTEN, BS, bsAuswertung } from "./gemeinsam.js";
 import { avatarHtml, flaggeHtml } from "./sprites.js";
 import { Redaktion } from "./admin-redaktion.js";
 
@@ -125,6 +125,11 @@ function verbinde() {
       for (const id of vorher) if (!jetztOnline.has(id) && R.leute.has(id)) protokoll(`${nameVon(id)} ist weg`, "weg");
     }
     R.online = jetztOnline;
+    // Wird ein anderer Programmpunkt live (z. B. über „Weiter“), springt die Steuerung mit – samt Kopf mit allen Knöpfen.
+    if (R.letztesAktiv !== undefined && m.s.aktiv && m.s.aktiv !== R.letztesAktiv && R.wahl !== m.s.aktiv) {
+      R.wahl = m.s.aktiv; merk("rg-wahl", m.s.aktiv); R.nachOben = true;
+    }
+    R.letztesAktiv = m.s.aktiv || null;
     if (!R.gebaut) baue();
     planeRender();
   });
@@ -146,7 +151,7 @@ function verbinde() {
   });
   n.on("fx", (m) => {
     if (m.art === "buzz") protokoll(`Idee! ${nameVon(m.p)} meldet sich`, "buzz");
-    if (m.art === "jubel") protokoll(`Gelöst von ${nameVon(m.p)}`, "jubel");
+    if (m.art === "jubel") protokoll(m.bs ? "Black Story gelöst" : `Gelöst von ${nameVon(m.p)}`, "jubel");
     if (m.art === "platsch") protokoll(`${nameVon(m.p)} ist ins Wasser gefallen`, "spiel");
     if (m.art === "spielEnde") protokoll("Minispiel ausgewertet", "spiel");
     if (m.art === "stifte") protokoll("Stifte weg – Antwortbögen gesperrt", "quiz");
@@ -248,12 +253,19 @@ function kopfLive() {
       const q = quizStand(k.id);
       zusatz = q.phase === "fragen" && q.ende ? `Fragen offen · <b data-ende="${q.ende}"></b>` : q.phase === "aufloesung" ? `Auflösung · Frage ${q.frage + 1}/${(k.fragen || []).length} · ${STUFEN[q.stufe]}` : PHASEN.find((p) => p[0] === q.phase)?.[1] || "";
     }
-    if (k.art === "stories") { const st = storyStand(k.id); const story = k.stories?.[st.i]; zusatz = story ? `${esc(story.titel)} · ${st.fragen} Fragen` : ""; }
+    if (k.art === "stories" && (R.s.bsModus || "karten") === "karten") {
+      const kt = R.s.karten || {};
+      const r = kt.aktiv ? kt.runden.find((x) => x.id === kt.aktiv) : null;
+      const tn = r ? teams().find((t) => t.id === r.team)?.name || "Team" : "";
+      zusatz = !r ? `${(kt.liste || []).length} Karten · ${(kt.runden || []).filter((x) => x.phase === "bewertung" || x.phase === "fertig").length} Runden gespielt`
+        : r.phase === "laeuft" ? `${esc(tn)} rät · <b data-bsrest data-lauf="${r.lauf || 0}" data-start="${r.start || ""}"></b>`
+        : `${esc(tn)} · ${PHASE_BS[r.phase] || r.phase}`;
+    } else if (k.art === "stories") { const st = storyStand(k.id); const story = k.stories?.[st.i]; zusatz = story ? `${esc(story.titel)} · ${st.fragen} Fragen` : ""; }
     html = `<span class="mono rk__label is-live"><span class="punkt punkt--live"></span>Live</span><span class="rk__kapitel">${esc(k.titel)}${zusatz ? ` <small>${zusatz}</small>` : ""}</span>`;
   }
   const modus = s.buehne?.modus;
-  if (modus && modus !== "auslosung") html += `<span class="etikett etikett--gelb">Bühne: ${esc({ stand: "Punktestand", zeitraffer: "Zeitraffer", podium: "Siegerehrung" }[modus] || modus)}</span>`;
-  if (s.minispiel && s.minispiel.phase !== "ende") html += `<span class="etikett etikett--rot">Minispiel läuft</span>`;
+  if (modus && modus !== "auslosung") html += `<span class="etikett etikett--gelb">Bühne: ${esc({ stand: "Punktestand", zeitraffer: "Zeitraffer", podium: "Siegerehrung", ablauf: "Ablauf", bsErgebnis: "Black-Stories-Ergebnis" }[modus] || modus)}</span>`;
+  if (s.minispiel && s.minispiel.phase !== "ende") html += `<span class="etikett etikett--rot">${s.minispiel.phase === "bereit" ? "Minispiel wartet auf Start" : "Minispiel läuft"}</span>`;
   if (live.__html !== html) { live.innerHTML = html; live.__html = html; }
   const leute = [...R.leute.values()];
   const gaeste = leute.filter((p) => !p.bot);
@@ -283,6 +295,13 @@ function tick() {
     const rest = Number(el.dataset.ende) - t;
     el.textContent = rest > 0 ? dauerText(rest) : "0:00";
     el.classList.toggle("is-knapp", rest > 0 && rest < 30000);
+  }
+  for (const el of $$("[data-bsrest]")) {
+    const lauf = Number(el.dataset.lauf || 0) + (el.dataset.start ? t - Number(el.dataset.start) : 0);
+    const rest = Math.max(0, BS.limit - lauf);
+    const s = Math.ceil(rest / 1000);
+    el.textContent = `${Math.floor(s / 60)}:${nr2(s % 60)}`;
+    el.classList.toggle("is-knapp", rest < 60000);
   }
   for (const el of $$("[data-seit]")) {
     const s = Math.max(0, Math.round((t - Number(el.dataset.seit)) / 1000));
@@ -362,6 +381,14 @@ function taste(e) {
   const k = kapitel(gewaehlt());
   if (!k) return;
   const key = e.key.toLowerCase();
+  if (k.art === "stories" && (R.s.bsModus || "karten") === "karten") {
+    const r = R.s.karten?.aktiv ? R.s.karten.runden.find((x) => x.id === R.s.karten.aktiv) : null;
+    if (!r) return;
+    if (e.key === " " && r.phase !== "bewertung" && r.phase !== "fertig") { e.preventDefault(); aktion({ a: r.phase === "laeuft" ? "kartePause" : "karteStart" }); blitz('[data-kurz=" "]'); return; }
+    if (key === "t" && r.phase !== "bewertung" && r.phase !== "fertig") { e.preventDefault(); aktion({ a: "karteTipp", n: 1 }); blitz("[data-kurz=t]"); return; }
+    if (key === "g" && (r.phase === "laeuft" || r.phase === "pause")) { e.preventDefault(); aktion({ a: "karteEnde", geloest: true }); blitz("[data-kurz=g]"); return; }
+    return;
+  }
   if (k.art === "stories") {
     const st = storyStand(k.id);
     const map = {
@@ -398,7 +425,7 @@ function blitz(sel) {
 
 // Lokale Aktionen (ohne Server)
 const TUN = {
-  wahl(id) { R.wahl = id; merk("rg-wahl", id); render(); },
+  wahl(id) { if (R.wahl !== id) R.nachOben = true; R.wahl = id; merk("rg-wahl", id); render(); },
   hilfe() {
     frage({
       titel: "Tastenkürzel",
@@ -508,7 +535,7 @@ const TUN = {
     else if (r.wert) meldung("Nicht gelöscht – das Wort war nicht richtig.");
   },
   abmelden() { sitzung("rg-pw", null); location.reload(); },
-  musik(arg) { const [kid, fid] = arg.split("|"); aktion({ a: "musik", id: kid, frage: fid, aktion: "play" }); },
+  musik(arg) { const [kid, fid, quelle] = arg.split("|"); aktion({ a: "musik", id: kid, frage: fid, aktion: "play", quelle: quelle || "mp3" }); },
 };
 
 // ───────────────────────── Auslosung ─────────────────────────
@@ -562,6 +589,8 @@ function renderAbend(main) {
   setzeBloecke($("[data-sp=ablauf]"), ablaufBloecke());
   setzeBloecke($("[data-sp=steuerung]"), steuerBloecke());
   setzeBloecke($("[data-sp=rechts]"), rechtsBloecke());
+  // Neuer Programmpunkt gewählt: nach oben, damit „Live schalten“ sichtbar ist.
+  if (R.nachOben) { R.nachOben = false; scrollTo({ top: 0, behavior: "smooth" }); }
 }
 
 function statusVon(k) {
@@ -577,6 +606,11 @@ function kapitelZusatz(k) {
     if (q.phase === "aufloesung") return `Auflösung ${q.frage + 1}/${(k.fragen || []).length}`;
     if (q.phase !== "zu") return PHASEN.find((p) => p[0] === q.phase)?.[1] || "";
     return `${(k.fragen || []).length} Fragen`;
+  }
+  if (k.art === "stories" && (R.s.bsModus || "karten") === "karten") {
+    const kt = R.s.karten || {};
+    const gespielt = (kt.runden || []).filter((x) => x.phase === "bewertung" || x.phase === "fertig").length;
+    return `${gespielt}/${R.s.teams.length || "–"} Runden · ${(kt.liste || []).length} Karten`;
   }
   if (k.art === "stories") {
     const st = storyStand(k.id);
@@ -602,15 +636,16 @@ function ablaufBloecke() {
   const naechstes = R.inhalt.programm[idx + 1];
   const s = R.s;
   const modus = s.buehne?.modus || "";
-  return [
+  const bl = [
     { id: "liste", klasse: "rp rp--ablauf", html: `<p class="rp__kopf mono">Ablauf</p><ol class="al-liste">${liste}</ol>${naechstes && idx >= 0 ? `<button class="knopf knopf--gelb knopf--breit" ${X({ a: "kapitel", id: naechstes.id })}>Weiter: ${esc(naechstes.titel)} ▸</button>` : ""}` },
     {
       id: "fueralle", klasse: "rp",
       html: `<p class="rp__kopf mono">Bühne zeigt</p>
-        <div class="seg">${[["", "Programmpunkt"], ["stand", "Punktestand"], ["zeitraffer", "Zeitraffer"]].map(([m, t]) => `<button class="seg__k ${modus === m || (!m && !modus) ? "is-an" : ""}" ${X({ a: "buehne", modus: m || null })}>${t}</button>`).join("")}</div>
+        <div class="seg">${[["", "Programmpunkt"], ["stand", "Punktestand"], ["ablauf", "Ablauf"], ["zeitraffer", "Zeitraffer"]].map(([m, t]) => `<button class="seg__k ${modus === m || (!m && !modus) ? "is-an" : ""}" ${X({ a: "buehne", modus: m || null })}>${t}</button>`).join("")}</div>
         <p class="rp__kopf mono">Alle holen nach</p>
         <div class="seg">${[["buehne", "Bühne"], ["dorf", "Dorf"], ["team", "Team"], ["leinwand", "Leinwand"]].map(([z, t]) => `<button class="seg__k" ${X({ a: "folgen", ziel: z })}>${t}</button>`).join("")}</div>`,
     },
+    raeumeBlock(s),
     {
       id: "hinweis", klasse: "rp",
       html: `<p class="rp__kopf mono">Laufband für alle</p>
@@ -627,12 +662,38 @@ function ablaufBloecke() {
     },
     { id: "timer-jetzt", klasse: "rp-info", html: s.timer ? `<span class="mono">Countdown:</span> ${esc(s.timer.titel || "ohne Titel")} · <b data-ende="${s.timer.ende}"></b> <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "timer", sekunden: 0 })}>Stopp</button>` : "" },
     {
-      id: "zwischendurch", klasse: "rp",
-      html: `<p class="rp__kopf mono">Minispiel zwischendurch</p>
-        <div class="reihe"><button class="knopf knopf--klein knopf--dunkel" data-tu="schnellspiel" data-arg="geschenke">Geschenkejagd · 60 s</button><button class="knopf knopf--klein knopf--dunkel" data-tu="schnellspiel" data-arg="eis">Eisscholle · 90 s</button></div>
-        <p class="rp__hilfe">Holt alle ins Dorf. Die besten Teams bekommen 3 · 2 · 1 Bonuspunkte.</p>`,
+      id: "zwischendurch" + (s.minispiel ? s.minispiel.id + s.minispiel.phase + (s.minispiel.sl?.runde || "") + (s.minispiel.sl?.takt || "") : ""), klasse: s.minispiel && s.minispiel.phase !== "ende" ? "rp rp--wichtig" : "rp",
+      html: s.minispiel ? minispielKarteHtml(s.minispiel, true) : `<p class="rp__kopf mono">Minispiel zwischendurch</p>
+        <div class="reihe"><button class="knopf knopf--klein knopf--dunkel" data-tu="schnellspiel" data-arg="geschenke">Geschenkejagd · 60 s</button><button class="knopf knopf--klein knopf--dunkel" data-tu="schnellspiel" data-arg="eis">Eisscholle · 90 s</button><button class="knopf knopf--klein knopf--dunkel" data-tu="schnellspiel" data-arg="schlitten">Schlitten-Stopp</button></div>
+        <p class="rp__hilfe">Holt alle ins Dorf („Macht euch bereit“). Den Countdown startest du hier. Die besten Teams bekommen 3 · 2 · 1 Bonuspunkte.</p>`,
     },
   ];
+  // läuft ein Minispiel, gehört seine Steuerung nach oben
+  if (s.minispiel && s.minispiel.phase !== "ende") bl.unshift(bl.pop());
+  return bl;
+}
+
+// Teams-Räume: alle in ihre Räume schicken bzw. zurück in den Hauptraum holen
+function raeumeBlock(s) {
+  const raeume = R.inhalt.raeume || [];
+  const nTeams = (s.teams || []).length;
+  const mitLink = raeume.slice(0, nTeams).filter((r) => r?.url).length;
+  const haupt = R.inhalt.hauptraum?.url;
+  const ruf = s.raumRuf ? "raum" : s.hauptraumRuf ? "hauptraum" : null;
+  const warn = [];
+  if (nTeams && mitLink < nTeams) warn.push(`${nTeams - mitLink} von ${nTeams} Team-Räumen ohne Link`);
+  if (!haupt) warn.push("Hauptraum-Link fehlt");
+  return {
+    id: "raeume-" + (ruf || "") + nTeams + mitLink + (haupt ? 1 : 0), klasse: "rp" + (ruf ? " rp--wichtig" : ""),
+    html: `<p class="rp__kopf mono">Teams-Räume</p>
+      ${ruf ? `<p class="rp__status"><span class="punkt punkt--live"></span>${ruf === "raum" ? "Alle sehen: „Ab in euren Teams-Raum“" : "Alle sehen: „Zurück in den Hauptraum“"}</p>` : ""}
+      <div class="reihe reihe--spalte">
+        <button class="knopf ${ruf === "raum" ? "knopf--gelb" : "knopf--dunkel"}" ${X({ a: "raumRuf" })} ${nTeams ? "" : "disabled"}>Ab in die Teams-Räume</button>
+        <button class="knopf ${ruf === "hauptraum" ? "knopf--gelb" : "knopf--dunkel"}" ${X({ a: "hauptraumRuf" })}>Alle zurück in den Hauptraum</button>
+        ${ruf ? `<button class="knopf knopf--klein knopf--dunkel" ${X({ a: "rufWeg" })}>Hinweis ausblenden</button>` : ""}
+      </div>
+      <p class="rp__hilfe">${nTeams ? `Raum n gehört zum Team auf Gleis n.` : "Erst nach der Auslosung."} ${warn.length ? `<b class="rp__warn">${warn.join(" · ")}</b> – in der Redaktion eintragen.` : ""}</p>`,
+  };
 }
 
 function steuerBloecke() {
@@ -641,13 +702,15 @@ function steuerBloecke() {
   const st = statusVon(k);
   const nr = R.inhalt.programm.indexOf(k) + 1;
   const knoepfe = [];
-  if (st !== "live") knoepfe.push(`<button class="knopf knopf--rot" ${X({ a: "kapitel", id: k.id })}>▶ Live schalten</button>`);
+  const naechstes = R.inhalt.programm[nr];
+  if (st !== "live") knoepfe.push(`<button class="knopf knopf--rot knopf--gross" ${X({ a: "kapitel", id: k.id })}>▶ Live schalten</button>`);
+  else if (naechstes) knoepfe.push(`<button class="knopf knopf--gelb" ${X({ a: "kapitel", id: naechstes.id })} title="Schaltet den nächsten Programmpunkt live">Weiter: ${esc(naechstes.titel)} ▸</button>`);
   if (st === "zu") knoepfe.push(`<button class="knopf knopf--dunkel" ${X({ a: "kapitelStatus", id: k.id, status: "offen" })} title="Freischalten, ohne alle auf die Bühne zu holen">Nur freischalten</button>`);
   if (st === "live" || st === "offen") knoepfe.push(`<button class="knopf knopf--dunkel" ${X({ a: "kapitelStatus", id: k.id, status: "fertig" })}>Abschließen</button>`);
   if (st !== "zu") knoepfe.push(`<button class="knopf knopf--dunkel knopf--leise-d" ${X({ a: "kapitelStatus", id: k.id, status: "zu" })} data-ok="${esc(k.titel)} wieder sperren?" data-oktext="Die Gäste sehen den Programmpunkt dann wieder als „Zu“. Antworten und Punkte bleiben erhalten." data-okknopf="Sperren">Sperren</button>`);
   const kopf = {
     id: "kopf-" + k.id + st, klasse: `sk sk--${st}`,
-    html: `<div class="sk__text"><p class="mono">${nr2(nr)} · ${esc(KAPITELARTEN[k.art] || k.art)} · <span class="sk__status">${STATUSTEXT[st]}</span></p>
+    html: `<div class="sk__text"><p class="mono">${nr2(nr)} · ${esc(KAPITELARTEN[k.art] || k.art)} · <span class="sk__status">${STATUSTEXT[st]}</span>${st !== "live" && R.s.aktiv && kapitel(R.s.aktiv) ? ` · gerade live: <button class="sk__live" data-tu="wahl" data-arg="${esc(R.s.aktiv)}">${esc(kapitel(R.s.aktiv).titel)}</button>` : ""}</p>
       <h1 class="sk__titel">${esc(k.titel)}</h1>${k.untertitel ? `<p class="sk__unter">${esc(k.untertitel)}</p>` : ""}</div>
       <div class="sk__knoepfe">${knoepfe.join("")}</div>`,
   };
@@ -674,6 +737,194 @@ function ankommenBloecke(k) {
 
 // Black Stories ───────────────
 function storyBloecke(k) {
+  const modus = R.s.bsModus || "karten";
+  const wahl = {
+    id: "bs-modus-" + modus, klasse: "rp rp--flach",
+    html: `<div class="bs-modus"><span class="mono">Spielweise</span><div class="seg">
+      <button class="seg__k ${modus === "karten" ? "is-an" : ""}" ${X({ a: "bsModus", modus: "karten" })}>Echte Karten der Gäste</button>
+      <button class="seg__k ${modus === "digital" ? "is-an" : ""}" ${X({ a: "bsModus", modus: "digital" })}>Digitale Geschichten (Ersatz)</button>
+    </div></div>`,
+  };
+  if (modus === "karten") return [wahl, ...kartenBloecke(k)];
+  return [wahl, ...digitalBloecke(k)];
+}
+
+// Laufzeit einer Kartenrunde ohne Strafzeit
+const bsLauf = (r) => (r.lauf || 0) + (r.phase === "laeuft" && r.start ? jetzt() - r.start : 0);
+const minSek = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${nr2(s % 60)}`; };
+const PHASE_BS = { bereit: "Bereit – Uhr steht", laeuft: "Uhr läuft", pause: "Pause", bewertung: "Bewertung läuft", fertig: "Fertig" };
+
+function kartenBloecke(k) {
+  const kt = R.s.karten || { liste: [], runden: [], aktiv: null, aufgedeckt: false };
+  const alleTeams = teams();
+  const bl = [];
+  if (!alleTeams.length) {
+    bl.push({ id: "bs-keine-teams", klasse: "rp rp--wichtig", html: `<p class="rp__kopf mono">Erst Teams auslosen</p><p class="rp__hilfe">Bei den echten Karten rät immer ein <b>anderes Team</b> als das der Person, die vorliest. Bitte zuerst die Teams auslosen und zeigen.</p>` });
+  }
+  const liste = kt.liste || [];
+  const runden = kt.runden || [];
+  const nrVon = (id) => liste.findIndex((c) => c.id === id) + 1;
+  const karteVon = (id) => liste.find((c) => c.id === id) || null;
+  const rundeMit = (kid) => runden.find((r) => r.karte === kid) || null;
+  const teamName = (id) => alleTeams.find((t) => t.id === id)?.name || "Team";
+  const teamObj = (id) => alleTeams.find((t) => t.id === id) || null;
+  const aktiv = kt.aktiv ? runden.find((r) => r.id === kt.aktiv) || null : null;
+  const laeuft = aktiv && (aktiv.phase === "laeuft" || aktiv.phase === "pause");
+  const erg = bsAuswertung(runden);
+  const geraten = new Set(Object.keys(erg));
+
+  // Vorschlag: nächstes Team, das noch nicht geraten hat, und eine Karte aus einem anderen Team
+  const offeneTeams = alleTeams.filter((t) => !geraten.has(t.id) && !runden.some((r) => r.team === t.id && r.phase !== "bereit"));
+  R.bsWahl ||= { karte: null, team: null };
+  const w = R.bsWahl;
+  if (w.karte && (!karteVon(w.karte) || rundeMit(w.karte))) w.karte = null;
+  if (w.team && !teamObj(w.team)) w.team = null;
+  if (!w.team && offeneTeams.length) w.team = offeneTeams[0].id;
+  if (!w.karte && w.team) {
+    const frei = liste.filter((c) => !rundeMit(c.id));
+    const passend = frei.find((c) => teamVon(c.p)?.id !== w.team) || null;
+    w.karte = passend?.id || null;
+  }
+
+  // 1 · Aktive Runde
+  if (aktiv) {
+    const c = karteVon(aktiv.karte);
+    const erz = c ? person(c.p) : null;
+    const t = teamObj(aktiv.team);
+    const lauf = bsLauf(aktiv);
+    const straf = (aktiv.tipps || 0) * BS.strafe;
+    const e = erg[aktiv.team];
+    const zuschauer = [...R.leute.values()].filter((p) => (p.online || p.bot) && !t?.mitglieder.includes(p.id)).length;
+    const knoepfe = [];
+    if (aktiv.phase === "bereit" || aktiv.phase === "pause") knoepfe.push(`<button class="knopf knopf--gruen bs-los" data-kurz=" " ${X({ a: "karteStart" })}><span class="taste">␣</span>${aktiv.phase === "bereit" ? "Uhr starten" : "Weiter"}</button>`);
+    if (aktiv.phase === "laeuft") knoepfe.push(`<button class="knopf knopf--gelb" data-kurz=" " ${X({ a: "kartePause" })}><span class="taste">␣</span>Pause</button>`);
+    if (aktiv.phase !== "bewertung" && aktiv.phase !== "fertig") {
+      knoepfe.push(`<button class="knopf knopf--dunkel" data-kurz="t" ${X({ a: "karteTipp", n: 1 })}><span class="taste">T</span>Tipp gegeben · +30 s</button>`);
+      if (aktiv.tipps > 0) knoepfe.push(`<button class="knopf knopf--mini knopf--dunkel" ${X({ a: "karteTipp", n: -1 })} title="Letzten Tipp zurücknehmen">−</button>`);
+    }
+    const ende = aktiv.phase === "bewertung" || aktiv.phase === "fertig" ? "" : `<div class="reihe reihe--gross">
+        <button class="knopf knopf--gruen knopf--gross" data-kurz="g" ${X({ a: "karteEnde", geloest: true })}><span class="taste">G</span>Gelöst!</button>
+        <button class="knopf knopf--rot" ${X({ a: "karteEnde", geloest: false })} data-ok="Runde als „nicht gelöst“ beenden?" data-oktext="Die Uhr stoppt, ${esc(t?.name || "das Team")} bekommt für diese Runde keine Zeitpunkte. Die Bewertung startet trotzdem." data-okknopf="Nicht gelöst">Nicht gelöst</button>
+      </div>`;
+    const stimmen = Object.keys(aktiv.bewertungen || {}).length;
+    bl.push({
+      id: `bs-aktiv-${aktiv.id}-${aktiv.phase}-${aktiv.tipps}-${aktiv.geloest}-${stimmen}-${aktiv.lauf}-${aktiv.start}`, klasse: `rp rp--wichtig bs-aktiv bs-aktiv--${aktiv.phase}`,
+      html: `<div class="bs-aktiv__kopf">
+          <p class="rp__kopf mono">Karte ${nrVon(aktiv.karte)} · ${PHASE_BS[aktiv.phase] || aktiv.phase}</p>
+          <span class="bs-teamchip" style="--team:${farbe(t).hex};--team-text:${farbe(t).text}">${esc(t?.name || "Team")} rät</span>
+        </div>
+        <div class="bs-aktiv__inhalt">
+          ${c ? `<a class="bs-aktiv__bild" href="${esc(c.bild)}" target="_blank" rel="noopener" title="Karte groß öffnen"><img src="${esc(c.bild)}" alt="Karte ${nrVon(aktiv.karte)}" loading="lazy"></a>` : `<div class="bs-aktiv__bild bs-aktiv__bild--leer">?</div>`}
+          <div class="bs-aktiv__steuer">
+            <p class="bs-aktiv__erz">${erz ? avatarHtml(erz, "ava--s") : ""}<span><small class="mono">liest vor</small><b>${esc(erz?.name || "Unbekannt")}</b>${teamVon(c?.p) ? ` <small class="mono">· ${esc(teamVon(c.p).name)}</small>` : ""}</span></p>
+            <div class="bs-uhr">
+              ${aktiv.phase === "bewertung" || aktiv.phase === "fertig"
+                ? `<b class="bs-uhr__zeit">${minSek(aktiv.zeit ?? lauf)}</b><span class="mono">${aktiv.geloest ? "gelöst" : "nicht gelöst"}${straf ? ` · + ${minSek(straf)} Tipps = <b>${minSek((aktiv.zeit ?? lauf) + straf)}</b>` : ""}</span>`
+                : `<b class="bs-uhr__zeit" data-bsrest data-lauf="${aktiv.lauf || 0}" data-start="${aktiv.phase === "laeuft" ? aktiv.start || "" : ""}">${minSek(BS.limit - lauf)}</b><span class="mono">noch von 5:00 · Tipps: ${aktiv.tipps || 0}${straf ? ` (+ ${minSek(straf)} Strafzeit)` : ""}</span>`}
+            </div>
+            <div class="reihe">${knoepfe.join("")}</div>
+            ${ende}
+            ${aktiv.phase === "bewertung" ? `<div class="bs-bewertung">
+                <p><b>${stimmen}</b> von etwa ${zuschauer} haben bewertet${e?.schnitt != null ? ` · Schnitt ${String(Math.round(e.schnitt * 10) / 10).replace(".", ",")} → Bonus +${e.bonus}` : ""}</p>
+                <button class="knopf knopf--gelb" ${X({ a: "karteBewertungZu" })}>Bewertung schließen</button>
+              </div>` : ""}
+            ${aktiv.phase === "fertig" ? `<p class="rp__hilfe">Runde abgeschlossen. Unten die nächste Karte und das nächste Team wählen.</p>` : ""}
+          </div>
+        </div>`,
+    });
+  }
+
+  // 2 · Nächste Runde vorbereiten
+  const wk = karteVon(w.karte);
+  const wt = teamObj(w.team);
+  const warnungen = [];
+  if (wk && wt && teamVon(wk.p)?.id === wt.id) warnungen.push(`${esc(nameVon(wk.p))} ist selbst in ${esc(wt.name)} – das Team kennt die Lösung womöglich.`);
+  if (wt && geraten.has(wt.id)) warnungen.push(`${esc(wt.name)} hat schon geraten. Die neue Runde ersetzt die alte Wertung.`);
+  if (laeuft) warnungen.push("Es läuft noch eine Runde – erst mit „Gelöst“ oder „Nicht gelöst“ beenden.");
+  bl.push({
+    id: `bs-neu-${w.karte}-${w.team}-${laeuft}-${alleTeams.map((t) => t.id + (geraten.has(t.id) ? 1 : 0)).join("")}-${liste.length}`, klasse: "rp",
+    html: `<p class="rp__kopf mono">${aktiv ? "Nächste Runde" : "Runde vorbereiten"}</p>
+      <div class="bs-neu">
+        <div class="bs-neu__teil"><span class="mono">Ratendes Team</span>
+          <div class="seg">${alleTeams.map((t) => `<button class="seg__k bs-teamk ${t.id === w.team ? "is-an" : ""}" data-tu="bsTeam" data-arg="${esc(t.id)}" style="--team:${farbe(t).hex}">${esc(t.name)}${geraten.has(t.id) ? " ✓" : ""}</button>`).join("") || `<span class="rp__hilfe">Noch keine Teams.</span>`}</div>
+        </div>
+        <div class="bs-neu__teil"><span class="mono">Karte</span>
+          ${wk ? `<p class="bs-neu__karte"><img src="${esc(wk.bild)}" alt=""><span><b>Karte ${nrVon(wk.id)}</b> von ${esc(nameVon(wk.p))}${teamVon(wk.p) ? ` · ${esc(teamVon(wk.p).name)}` : ""}</span></p>` : `<p class="rp__hilfe">${liste.some((c) => !rundeMit(c.id)) ? "Bitte unten eine Karte anklicken." : "Noch keine freie Karte – Gäste schicken sie über den QR-Code."}</p>`}
+        </div>
+      </div>
+      ${warnungen.map((t) => `<p class="rp__warn">${t}</p>`).join("")}
+      <button class="knopf knopf--gelb knopf--breit" ${X({ a: "karteRunde", karte: w.karte, team: w.team })} ${!wk || !wt || laeuft ? "disabled" : ""}>Karte auf die Bühne · ${esc(wt?.name || "Team")} rät ▸</button>
+      <p class="rp__hilfe">Die Bühne zeigt das Foto, wer vorliest und welches Team rät. Die Uhr startest du, sobald die Geschichte vorgelesen ist.${offeneTeams.length ? ` Noch nicht dran: <b>${offeneTeams.map((t) => esc(t.name)).join(", ")}</b>.` : alleTeams.length ? " Alle Teams haben geraten." : ""}</p>`,
+  });
+
+  // 3 · Kartenstapel
+  bl.push({
+    id: `bs-stapel-${liste.map((c) => c.id + (rundeMit(c.id) ? "g" : "")).join("")}-${w.karte}`, klasse: "rp",
+    html: `<p class="rp__kopf mono">Eingeschickte Karten · ${liste.length}</p>
+      ${liste.length ? `<ul class="bs-stapel">${liste.map((c, i) => {
+        const r = rundeMit(c.id);
+        const tm = teamVon(c.p);
+        return `<li class="bs-k ${c.id === w.karte ? "is-an" : ""} ${r ? "is-gespielt" : ""}">
+          <button class="bs-k__bild" data-tu="bsKarte" data-arg="${esc(c.id)}" ${r ? "disabled" : ""} title="${r ? "schon gespielt" : "Für die nächste Runde wählen"}"><img src="${esc(c.bild)}" alt="Karte ${i + 1}" loading="lazy"><span class="bs-k__nr mono">${i + 1}</span></button>
+          <span class="bs-k__wer">${avatarHtml(person(c.p) || { name: "?" }, "ava--s")}<span><b>${esc(nameVon(c.p))}</b><small class="mono">${tm ? esc(tm.name) : "ohne Team"}</small></span></span>
+          ${r ? `<span class="bs-k__stand mono">gespielt · ${esc(teamName(r.team))}</span>` : `<button class="knopf knopf--mini knopf--dunkel" ${X({ a: "karteLoeschen", karte: c.id })} data-ok="Karte ${i + 1} löschen?" data-oktext="Das Foto von ${esc(nameVon(c.p))} wird gelöscht." data-okknopf="Löschen">Löschen</button>`}
+        </li>`;
+      }).join("")}</ul>` : `<p class="rp__hilfe">Noch keine Karten. Jeder Gast hat im Reiter <b>Ich</b> und auf der Bühne einen eigenen QR-Code: Handy drauf, Karte fotografieren, fertig. Höchstens ${BS.maxKarten} pro Person.</p>`}`,
+  });
+
+  // 4 · Runden und Wertung
+  const fertige = runden.filter((r) => r.phase !== "bereit");
+  bl.push({
+    id: `bs-runden-${fertige.map((r) => [r.id, r.phase, r.tipps, r.geloest, r.zeit, Object.keys(r.bewertungen || {}).length].join(".")).join("-")}-${kt.aktiv}-${kt.aufgedeckt}`, klasse: "rp",
+    html: `<p class="rp__kopf mono">Runden und Wertung (nur du siehst die Punkte)</p>
+      ${fertige.length ? `<div class="bs-runden">${fertige.map((r) => {
+        const e = erg[r.team];
+        const zaehlt = e?.runde === r.id;
+        const t = teamObj(r.team);
+        const lauf = r.zeit ?? bsLauf(r);
+        return `<div class="bs-r ${zaehlt ? "" : "is-alt"} ${r.id === kt.aktiv ? "is-aktiv" : ""}">
+          <span class="bs-r__team" style="--team:${farbe(t).hex}">${esc(t?.name || "Team")}</span>
+          <span class="mono">Karte ${nrVon(r.karte)}</span>
+          <span class="bs-r__zeit"><b>${minSek(lauf + (r.tipps || 0) * BS.strafe)}</b><small class="mono">${minSek(lauf)}${r.tipps ? ` + ${r.tipps}×30 s` : ""}</small></span>
+          <span class="mono">${r.geloest == null ? PHASE_BS[r.phase] : r.geloest ? "gelöst" : "nicht gelöst"}</span>
+          <span class="mono">${e && zaehlt ? `${e.stimmen} Daumen${e.schnitt != null ? ` · ⌀ ${String(Math.round(e.schnitt * 10) / 10).replace(".", ",")}` : ""}` : zaehlt ? "" : "ersetzt"}</span>
+          <b class="bs-r__punkte">${e && zaehlt ? `${e.punkte}${e.bonus ? ` + ${e.bonus}` : ""} = ${e.gesamt}` : "–"}</b>
+          <span class="bs-r__knoepfe">
+            <button class="knopf knopf--mini knopf--dunkel" data-tu="bsZeit" data-arg="${esc(r.id)}" title="Zeit von Hand ändern">Zeit</button>
+            ${r.id !== kt.aktiv ? `<button class="knopf knopf--mini knopf--dunkel" ${X({ a: "karteAktiv", runde: r.id })} title="Wieder auf der Bühne zeigen">Zeigen</button>` : ""}
+            <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "karteRundeWeg", runde: r.id })} data-ok="Runde von ${esc(t?.name || "Team")} löschen?" data-oktext="Zeit, Tipps und Bewertungen dieser Runde gehen verloren. Die Karte ist danach wieder frei." data-okknopf="Löschen">✕</button>
+          </span>
+        </div>`;
+      }).join("")}</div>
+      <p class="rp__hilfe">Gelöste Runden nach Zeit (inkl. 30 s je Tipp): <b>4 · 3 · 2 · 1</b> Punkte, nicht gelöst 0. Dazu bis zu <b>+2</b> aus den Daumen der anderen (⌀ ab 3,5 → +1, ab 4,5 → +2).</p>
+      <div class="reihe">
+        ${kt.aufgedeckt
+          ? `<button class="knopf knopf--dunkel" ${X({ a: "kartenAufdecken", an: false })}>Ergebnis wieder verdecken</button><span class="rp__hilfe">Die Punkte zählen jetzt im Gesamtstand.</span>`
+          : `<button class="knopf knopf--rot" ${X({ a: "kartenAufdecken", an: true })} ${laeuft ? "disabled" : ""} data-ok="Ergebnis mit Trommelwirbel aufdecken?" data-oktext="Die Bühne zeigt die Wertung von Platz ${Object.keys(erg).length || "x"} bis 1, danach zählen die Punkte im Gesamtstand." data-okknopf="Aufdecken">🥁 Ergebnis aufdecken</button>`}
+      </div>` : `<p class="rp__hilfe">Noch keine Runde gespielt.</p>`}`,
+  });
+  return bl;
+}
+TUN.bsTeam = (id) => { R.bsWahl ||= {}; R.bsWahl.team = id; R.bsWahl.karte = null; planeRender(); };
+TUN.bsKarte = (id) => { R.bsWahl ||= {}; R.bsWahl.karte = id; planeRender(); };
+TUN.bsZeit = async (rid) => {
+  const r = R.s.karten?.runden.find((x) => x.id === rid);
+  if (!r) return;
+  const lauf = Math.round((r.zeit ?? bsLauf(r)) / 1000);
+  const res = await frage({
+    titel: "Zeit korrigieren",
+    text: "Gemessene Zeit ohne Strafzeit für Tipps (höchstens 5:00).",
+    html: `<div class="dialog__felder"><label class="mono">Minuten <input class="feld" name="min" type="number" min="0" max="5" value="${Math.floor(lauf / 60)}"></label>
+      <label class="mono">Sekunden <input class="feld" name="sek" type="number" min="0" max="59" value="${lauf % 60}"></label>
+      ${r.zeit != null ? `<label class="haken"><input type="checkbox" name="geloest" ${r.geloest ? "checked" : ""}> gelöst</label>` : ""}</div>`,
+    knoepfe: [{ text: "Abbrechen", wert: false, klasse: "knopf--leise" }, { text: "Speichern", wert: true, klasse: "knopf--tinte" }],
+  });
+  if (!res.wert) return;
+  const sek = Math.min(300, (Number(res.daten.min) || 0) * 60 + (Number(res.daten.sek) || 0));
+  aktion({ a: "karteZeit", runde: rid, sekunden: sek, ...(r.zeit != null ? { geloest: res.daten.geloest === "on" } : {}) });
+};
+
+function digitalBloecke(k) {
   const st = storyStand(k.id);
   const stories = k.stories || [];
   const story = stories[st.i];
@@ -880,7 +1131,13 @@ function quizBloecke(k) {
     const istAktuell = q.phase === "aufloesung" && q.frage === i;
     const medien = [
       f.bild ? `<img class="fr__bild" src="${esc(f.bild)}" alt="" loading="lazy">` : "",
-      f.audio ? `<div class="reihe"><button class="knopf knopf--mini knopf--gelb" data-tu="musik" data-arg="${esc(k.id)}|${esc(f.id)}">▶ Bei allen abspielen</button><button class="knopf knopf--mini knopf--dunkel" ${X({ a: "musik", id: k.id, aktion: "stop" })}>■ Stopp</button><audio src="${esc(f.audio)}" controls preload="none" class="fr__audio"></audio></div>` : "",
+      f.audio || f.spotify ? `<div class="reihe fr__musik">
+        ${f.spotify ? `<button class="knopf knopf--mini knopf--gelb" data-tu="musik" data-arg="${esc(k.id)}|${esc(f.id)}|spotify" title="Startet bei allen gleichzeitig über Spotify (ohne Spotify-Anmeldung nur 30 s Hörprobe)">▶ Spotify bei allen</button>` : ""}
+        ${f.audio ? `<button class="knopf knopf--mini ${f.spotify ? "knopf--dunkel" : "knopf--gelb"}" data-tu="musik" data-arg="${esc(k.id)}|${esc(f.id)}|mp3">▶ ${f.spotify ? "MP3 (Ersatz)" : "Bei allen abspielen"}</button>` : ""}
+        <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "musik", id: k.id, aktion: "stop" })}>■ Stopp</button>
+        ${f.audioStart || f.audioDauer ? `<span class="mono fr__ab">ab ${Math.floor((f.audioStart || 0) / 60)}:${nr2((f.audioStart || 0) % 60)}${f.audioDauer ? ` · ${f.audioDauer} s` : ""}</span>` : ""}
+        ${f.audio ? `<audio src="${esc(f.audio)}" controls preload="none" class="fr__audio"></audio>` : ""}
+      </div>` : "",
     ].join("");
     const zellen = q.phase === "zu" || !ts.length ? "" : `<div class="fr__teams">${ts.map((t) => {
       const a = ant[t.id]?.[f.id];
@@ -911,15 +1168,28 @@ function quizBloecke(k) {
 function spielBloecke(k) {
   const ts = teams();
   const p = R.s.spiel?.[k.id] || {};
+  const wr = R.s.weltreise?.[k.id] || [];
+  const wrSumme = (tid) => wr.filter((e) => e.team === tid).reduce((s, e) => s + e.n, 0);
   return [
     { id: "text", klasse: "rp rp--text", html: `<p class="rp__kopf mono">Text auf der Bühne</p><p>${esc(k.text || "–")}</p>` },
-    { id: "links", klasse: "rp", html: `<p class="rp__kopf mono">Spiele</p>${(k.links || []).length ? `<ul class="linkliste">${k.links.map((l) => `<li><b>${esc(l.text)}</b> <a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.url)} ↗</a></li>`).join("")}</ul>` : "<p class='rp__hilfe'>Keine Links – in der Redaktion ergänzen.</p>"}<p class="rp__hilfe">Jedes Team öffnet das Spiel in seinem Teams-Raum und teilt den Bildschirm. Danach trägst du hier die Punkte ein.</p>` },
+    {
+      id: "links-" + JSON.stringify(k.links || []), klasse: "rp",
+      html: `<p class="rp__kopf mono">Links für die Gäste · live änderbar</p>
+        <div class="splinks">${[...(k.links || []), null].slice(0, 6).map((l, i) => `<div class="splink" data-splink="${i}">
+          <input class="feld feld--dunkel feld--klein splink__name" data-splink-name value="${esc(l?.text || "")}" placeholder="${l ? "Name" : "Neuer Link: Name"}" maxlength="40">
+          <input class="feld feld--dunkel feld--klein splink__url" data-splink-url type="url" value="${esc(l?.url || "")}" placeholder="https://… (z. B. neue Lobby)">
+          <button class="knopf knopf--mini ${l ? "knopf--gelb" : "knopf--dunkel"}" data-tu="spielLink" data-arg="${esc(k.id)}|${i}">${l ? "Live ändern" : "Hinzufügen"}</button>
+          ${l ? `<a class="splink__auf" href="${esc(l.url)}" target="_blank" rel="noopener" title="Selbst öffnen">↗</a>` : ""}
+        </div>`).join("")}</div>
+        <p class="rp__hilfe">Neue Lobby? Link einfügen und „Live ändern“ – bei allen pulsiert der Knopf auf der Bühne, bis sie ihn anklicken.</p>`,
+    },
+    weltreiseBlock(k),
     {
       id: "punkte", klasse: "rp",
-      html: `<p class="rp__kopf mono">Punkte für dieses Spiel</p>${ts.length ? `<ul class="spielpunkte">${ts.map((t) => {
+      html: `<p class="rp__kopf mono">${wr.length ? "Weitere Punkte von Hand · zusätzlich zu den Runden" : "Punkte für dieses Spiel"}</p>${ts.length ? `<ul class="spielpunkte">${ts.map((t) => {
         const n = p[t.id];
         const f = farbe(t);
-        return `<li style="--tf:${f.hex}"><span>${esc(t.name)}</span>
+        return `<li style="--tf:${f.hex}"><span>${esc(t.name)}${wr.length ? ` <small class="mono spielpunkte__wr">Runden +${pkt(wrSumme(t.id))}</small>` : ""}</span>
           <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "spielPunkte", id: k.id, team: t.id, n: (n || 0) - 1 })}>−</button>
           <button class="spielpunkte__n" data-tu="spielPunkte" data-arg="${esc(k.id)}|${t.id}" title="Zahl eingeben">${pkt(n)}</button>
           <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "spielPunkte", id: k.id, team: t.id, n: (n || 0) + 1 })}>+</button></li>`;
@@ -928,6 +1198,36 @@ function spielBloecke(k) {
     },
   ];
 }
+
+// Wer war am nächsten? Ein Tipp auf die Person gibt ihrem Team Punkte (je Runde).
+function weltreiseBlock(k) {
+  const wr = R.s.weltreise?.[k.id] || [];
+  const ts = teams();
+  R.wrPunkte ||= 2;
+  const leute = (t) => t.mitglieder.map((id) => person(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  return {
+    id: `weltreise-${wr.length}-${wr.map((e) => e.p + e.n).join("")}-${R.wrPunkte}-${ts.map((t) => t.mitglieder.length).join(".")}`, klasse: "rp rp--wichtig",
+    html: `<div class="rp__kopfzeile"><p class="rp__kopf mono">Runde ${wr.length + 1} · Wer war am nächsten dran?</p>
+        <div class="seg seg--klein">${[1, 2, 3].map((n) => `<button class="seg__k ${R.wrPunkte === n ? "is-an" : ""}" data-tu="wrPunkte" data-arg="${n}">+${n}</button>`).join("")}</div></div>
+      ${ts.length ? `<div class="wr-wahl">${ts.map((t) => `<div class="wr-team" style="--tf:${farbe(t).hex}"><p class="mono">${esc(t.name)}</p>
+        <div class="wr-leute">${leute(t).map((p) => `<button class="wr-p" ${X({ a: "weltreisePunkt", id: k.id, p: p.id, n: R.wrPunkte })} title="${esc(p.name)}: +${R.wrPunkte} für ${esc(t.name)}">${avatarHtml(p, "ava--s")}<span>${esc(p.name)}</span></button>`).join("")}</div></div>`).join("")}</div>` : "<p class='rp__hilfe'>Noch keine Teams.</p>"}
+      ${wr.length ? `<ol class="wr-runden">${wr.slice().reverse().map((e, j) => {
+        const t = ts.find((x) => x.id === e.team);
+        return `<li style="--tf:${farbe(t).hex}"><span class="mono">Runde ${e.runde}</span><b>${esc(nameVon(e.p))}</b><span>${esc(t?.name || "")}</span><b class="mono">+${e.n}</b>
+          <button class="knopf knopf--mini knopf--dunkel" ${X({ a: "weltreiseWeg", id: k.id, i: wr.length - 1 - j })} title="Runde löschen">✕</button></li>`;
+      }).join("")}</ol>` : `<p class="rp__hilfe">Nach jeder Runde: Person antippen, die am nächsten dran war. Die Bühne zeigt „Runde n: Name · Team +${R.wrPunkte}“ und die Punkte zählen sofort.</p>`}`,
+  };
+}
+TUN.wrPunkte = (n) => { R.wrPunkte = Number(n); planeRender(); };
+TUN.spielLink = (arg, el) => {
+  const [kid, i] = arg.split("|");
+  const zeile = el.closest("[data-splink]");
+  const url = zeile.querySelector("[data-splink-url]").value.trim();
+  const text = zeile.querySelector("[data-splink-name]").value.trim();
+  if (!/^https?:\/\//i.test(url)) { meldung("Bitte einen vollständigen Link mit https:// eintragen."); return; }
+  aktion({ a: "spielLink", id: kid, i: Number(i), url, text });
+  meldung("Link ist live – bei allen pulsiert jetzt der Knopf.");
+};
 
 // Finale ───────────────
 function finaleBloecke() {
@@ -1071,39 +1371,60 @@ function punkteBloecke() {
 }
 
 // ───────────────────────── Spiele & Leinwand ─────────────────────────
+const SPIELNAME = { geschenke: "Geschenkejagd", eis: "Eisscholle", schlitten: "Schlitten-Stopp" };
+const SPIELPHASE = { bereit: "wartet auf deinen Start", countdown: "Countdown", laeuft: "läuft", ende: "vorbei" };
+const SL_TAKT = { warten: "gleich", musik: "Musik läuft", greifen: "Stopp – alle suchen einen Schlitten", pause: "kurze Pause", ende: "vorbei" };
+
+// Steuerkarte für ein laufendes Minispiel – in der Regie und im Reiter „Spiele“ gleich
+function minispielKarteHtml(ms, kompakt = false) {
+  const drin = ms.teilnehmer.filter((p) => !(ms.raus || []).includes(p));
+  const rang = ms.phase === "ende" ? (ms.ergebnis?.rang || []) : ms.art === "geschenke"
+    ? ms.teilnehmer.map((p) => ({ p, n: ms.punkte?.[p] || 0 })).sort((a, b) => b.n - a.n)
+    : drin.map((p) => ({ p, n: ms.art === "eis" ? "auf dem Eis" : "im Spiel" }));
+  let mitte = "";
+  if (ms.phase === "bereit") {
+    mitte = `<p class="ms-bereit">Alle sind im Dorf und sehen „Macht euch bereit“. ${ms.teilnehmer.length} spielen mit – wer jetzt noch kommt, ist auch dabei.</p>
+      <button class="knopf knopf--gelb knopf--gross knopf--breit ms-los" ${X({ a: "minispielLos" })}>▶ Countdown starten</button>`;
+  } else if (ms.phase === "countdown" || ms.phase === "laeuft") {
+    const ziel = ms.phase === "countdown" ? ms.start : ms.art === "schlitten" ? null : ms.ende;
+    if (ziel) mitte = `<p class="grossuhr"><span data-ende="${ziel}"></span><small class="mono">${ms.phase === "countdown" ? "bis zum Start" : "bis zum Ende"}</small></p>`;
+    if (ms.art === "schlitten" && ms.phase === "laeuft" && ms.sl) {
+      const frei = (ms.sl.schlitten || []).filter((x) => !x.p).length;
+      mitte += `<p class="ms-sl"><b>Runde ${ms.sl.runde || 1}</b> · ${esc(SL_TAKT[ms.sl.takt] || "")}${ms.sl.takt === "greifen" ? ` · ${frei} frei` : ""}<br><small class="mono">${drin.length} noch im Spiel · ${ms.raus.length} raus</small></p>`;
+    }
+  }
+  const liste = kompakt && ms.phase !== "ende" ? "" : `<ol class="msrang">${rang.slice(0, kompakt ? 5 : 12).map((r, i) => `<li>${avatarHtml(person(r.p), "ava--s")}<span>${i + 1}. ${esc(nameVon(r.p))}</span><b>${typeof r.n === "number" ? r.n : esc(r.n)}</b></li>`).join("")}</ol>`;
+  const bonus = ms.phase === "ende" && ms.ergebnis?.teams?.length ? `<p class="rp__hilfe">Bonus: ${ms.ergebnis.teams.filter((t) => t.bonus).map((t) => `${esc(teams().find((x) => x.id === t.team)?.name || t.team)} +${t.bonus}`).join(" · ") || "keiner"}</p>` : "";
+  const knopf = ms.phase === "bereit"
+    ? `<button class="knopf knopf--dunkel knopf--klein" ${X({ a: "minispielStopp" })}>Abbrechen</button>`
+    : ms.phase !== "ende"
+      ? `<button class="knopf knopf--rot ${kompakt ? "knopf--klein" : ""}" ${X({ a: "minispielStopp" })} data-ok="Minispiel jetzt beenden?" data-oktext="Es wird sofort ausgewertet." data-okknopf="Beenden">Jetzt beenden & auswerten</button>`
+      : `<button class="knopf knopf--dunkel ${kompakt ? "knopf--klein" : ""}" ${X({ a: "minispielWeg" })}>Ergebnis ausblenden</button>`;
+  return `<p class="rp__kopf mono">${SPIELNAME[ms.art] || ms.art} · ${SPIELPHASE[ms.phase] || ms.phase}</p>${mitte}${liste}${bonus}<div class="reihe">${knopf}</div>`;
+}
+
+function spielKarteHtml(art, text, dauern, vorgabe, gesperrt) {
+  const dauer = dauern ? `<label class="mono">Dauer <select class="feld feld--dunkel feld--klein" data-dauer="${art}">${dauern.map((d) => `<option value="${d}" ${d === vorgabe ? "selected" : ""}>${d} s</option>`).join("")}</select></label>` : `<span class="mono rp__hilfe">so lange, bis eine*r übrig ist</span>`;
+  return `<div class="rp spk">
+      <p class="rp__kopf mono">Minispiel · ${SPIELNAME[art]}</p>
+      <p>${text}</p>
+      <div class="los-zeile">${dauer}
+      <label class="haken"><input type="checkbox" data-zaehlt="${art}" checked> Bonus für Teams (3 · 2 · 1)</label></div>
+      <button class="knopf knopf--gelb" data-tu="minispiel" data-arg="${art}" ${gesperrt ? "disabled" : ""}>Alle ins Dorf holen</button>
+    </div>`;
+}
+
 function spieleBloecke() {
   const ms = R.s.minispiel;
   const lw = R.s.leinwand || {};
-  const bl = [{ id: "kopf", klasse: "seite-kopf", html: `<h1>Spiele & Leinwand</h1>` }];
-  if (ms) {
-    const rang = ms.phase === "ende" ? (ms.ergebnis?.rang || []) : ms.art === "geschenke"
-      ? ms.teilnehmer.map((p) => ({ p, n: ms.punkte?.[p] || 0 })).sort((a, b) => b.n - a.n)
-      : ms.teilnehmer.filter((p) => !(ms.raus || []).includes(p)).map((p) => ({ p, n: "auf dem Eis" }));
-    bl.push({
-      id: "ms-" + ms.id + ms.phase, klasse: "rp rp--wichtig",
-      html: `<p class="rp__kopf mono">${ms.art === "geschenke" ? "Geschenkejagd" : "Eisscholle"} · ${{ countdown: "Countdown", laeuft: "läuft", ende: "vorbei" }[ms.phase]}</p>
-        ${ms.phase !== "ende" ? `<p class="grossuhr"><span data-ende="${ms.phase === "countdown" ? ms.start : ms.ende}"></span><small class="mono">${ms.phase === "countdown" ? "bis zum Start" : "bis zum Ende"}</small></p>` : ""}
-        <ol class="msrang">${rang.slice(0, 12).map((r, i) => `<li>${avatarHtml(person(r.p), "ava--s")}<span>${i + 1}. ${esc(nameVon(r.p))}</span><b>${typeof r.n === "number" ? r.n : esc(r.n)}</b></li>`).join("")}</ol>
-        ${ms.phase === "ende" && ms.ergebnis?.teams?.length ? `<p class="rp__hilfe">Bonus: ${ms.ergebnis.teams.filter((t) => t.bonus).map((t) => `${esc(teams().find((x) => x.id === t.team)?.name || t.team)} +${t.bonus}`).join(" · ") || "keiner"}</p>` : ""}
-        <div class="reihe">${ms.phase !== "ende" ? `<button class="knopf knopf--rot" ${X({ a: "minispielStopp" })}>Jetzt beenden & auswerten</button>` : `<button class="knopf knopf--dunkel" ${X({ a: "minispielWeg" })}>Ergebnis ausblenden</button>`}</div>`,
-    });
-  }
+  const bl = [{ id: "kopf", klasse: "seite-kopf", html: `<h1>Spiele & Leinwand</h1><p class="rp__hilfe">Ein Klick holt alle ins Dorf und zeigt „Macht euch bereit“. Den Countdown startest du, wenn alle da sind.</p>` }];
+  if (ms) bl.push({ id: "ms-" + ms.id + ms.phase + (ms.sl?.runde || ""), klasse: "rp rp--wichtig", html: minispielKarteHtml(ms) });
+  const gesperrt = ms && ms.phase !== "ende";
   bl.push({
-    id: "spiele", klasse: "spielkarten",
-    html: `<div class="rp spk">
-        <p class="rp__kopf mono">Minispiel · Geschenkejagd</p>
-        <p>Überall im Dorf liegen Geschenke. Wer drüberläuft, sammelt ein. Wer geschubst wird, verliert eins.</p>
-        <div class="los-zeile"><label class="mono">Dauer <select class="feld feld--dunkel feld--klein" data-dauer="geschenke">${[30, 45, 60, 90, 120].map((d) => `<option value="${d}" ${d === 60 ? "selected" : ""}>${d} s</option>`).join("")}</select></label>
-        <label class="haken"><input type="checkbox" data-zaehlt="geschenke" checked> Bonus für Teams (3 · 2 · 1)</label></div>
-        <button class="knopf knopf--gelb" data-tu="minispiel" data-arg="geschenke" ${ms && ms.phase !== "ende" ? "disabled" : ""}>Starten</button>
-      </div>
-      <div class="rp spk">
-        <p class="rp__kopf mono">Minispiel · Eisscholle</p>
-        <p>Alle stehen auf dem zugefrorenen See. Das Eis schmilzt. Schubst euch runter – wer zuletzt steht, gewinnt.</p>
-        <div class="los-zeile"><label class="mono">Dauer <select class="feld feld--dunkel feld--klein" data-dauer="eis">${[45, 60, 90, 120].map((d) => `<option value="${d}" ${d === 90 ? "selected" : ""}>${d} s</option>`).join("")}</select></label>
-        <label class="haken"><input type="checkbox" data-zaehlt="eis" checked> Bonus für Teams (3 · 2 · 1)</label></div>
-        <button class="knopf knopf--gelb" data-tu="minispiel" data-arg="eis" ${ms && ms.phase !== "ende" ? "disabled" : ""}>Starten</button>
-      </div>`,
+    id: "spiele" + (gesperrt ? "-zu" : ""), klasse: "spielkarten",
+    html: spielKarteHtml("geschenke", "Überall im Dorf liegen Geschenke – auch auf der Eisscholle. Wer drüberläuft, sammelt ein. Wer geschubst wird, verliert eins.", [30, 45, 60, 90, 120], 60, gesperrt)
+      + spielKarteHtml("eis", "Alle stehen auf dem zugefrorenen See. Das Eis schmilzt. Schubst euch runter – wer zuletzt steht, gewinnt.", [45, 60, 90, 120], 90, gesperrt)
+      + spielKarteHtml("schlitten", "Reise nach Jerusalem mit Schlitten: Musik läuft, alle laufen um den Baum. Bei Stopp fallen Schlitten vom Himmel – einer weniger als Leute. Schubsen ist erlaubt.", null, null, gesperrt),
   });
   bl.push({
     id: "leinwand", klasse: "rp lwk",
@@ -1122,7 +1443,7 @@ function spieleBloecke() {
   if (ergebnisse.length) {
     bl.push({
       id: "verlauf", klasse: "rp",
-      html: `<p class="rp__kopf mono">Bisherige Minispiele</p><ol class="extraliste">${ergebnisse.map((e) => `<li><b>${e.art === "geschenke" ? "Geschenkejagd" : "Eisscholle"}</b><span>${uhrzeit(e.t).slice(0, 5)} · Sieg: ${esc(nameVon(e.rang?.[0]?.p))}</span><span>${(e.teams || []).filter((t) => t.bonus).map((t) => `${esc(teams().find((x) => x.id === t.team)?.name || "")} +${t.bonus}`).join(" · ")}</span></li>`).join("")}</ol>`,
+      html: `<p class="rp__kopf mono">Bisherige Minispiele</p><ol class="extraliste">${ergebnisse.map((e) => `<li><b>${SPIELNAME[e.art] || e.art}</b><span>${uhrzeit(e.t).slice(0, 5)} · Sieg: ${esc(nameVon(e.rang?.[0]?.p))}</span><span>${(e.teams || []).filter((t) => t.bonus).map((t) => `${esc(teams().find((x) => x.id === t.team)?.name || "")} +${t.bonus}`).join(" · ")}</span></li>`).join("")}</ol>`,
     });
   }
   return bl;

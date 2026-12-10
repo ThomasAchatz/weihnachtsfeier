@@ -7,6 +7,8 @@ export const VORLAGE = {
   datum: "2026-12-16",
   beginn: "19:30",
   ende: "22:00",
+  version: 2,
+  hauptraum: { name: "Hauptraum", url: "" },
   raeume: [
     { name: "Raum 1", url: "" },
     { name: "Raum 2", url: "" },
@@ -17,13 +19,17 @@ export const VORLAGE = {
   ],
   programm: [
     {
-      id: "ankommen", art: "ankommen", titel: "Ankommen",
+      id: "ankommen", art: "ankommen", titel: "Ankommen", dauer: 15,
       text: "Glühwein holen, Avatar anziehen, durchs Dorf laufen. Die Leinwand ist schon offen – malt, was euch einfällt.",
       umfrage: { frage: "Wie kommst du heute an?", optionen: ["Glühwein in der Hand", "Noch halb im Meeting", "Plätzchen-Koma", "Hier, um zu gewinnen"] },
     },
     {
-      id: "stories", art: "stories", titel: "Black Stories",
-      text: "Eine rätselhafte Geschichte, eine Lösung. Ihr fragt, die Spielleitung antwortet nur mit Ja, Nein oder Egal.",
+      id: "teams", art: "teams", titel: "Auslosung", anzahl: 4, dauer: 10,
+      text: "Das Los entscheidet, wer mit wem rätselt. Danach geht jedes Team in seinen Teams-Raum.",
+    },
+    {
+      id: "stories", art: "stories", titel: "Black Stories", dauer: 30,
+      text: "Echte Karten: Wer eine Black Story kennt, liest sie vor – ein anderes Team rätselt. Fünf Minuten, jeder Tipp kostet 30 Sekunden.",
       stories: [
         {
           id: "s1", titel: "Die Wiese",
@@ -52,11 +58,7 @@ export const VORLAGE = {
       ],
     },
     {
-      id: "teams", art: "teams", titel: "Auslosung", anzahl: 4,
-      text: "Das Los entscheidet, wer mit wem rätselt. Danach geht jedes Team in seinen Teams-Raum.",
-    },
-    {
-      id: "quiz1", art: "quiz", typ: "text", titel: "Pub Quiz · Runde 1", untertitel: "Weihnachten weltweit",
+      id: "quiz1", art: "quiz", typ: "text", titel: "Pub Quiz · Runde 1", untertitel: "Weihnachten weltweit", dauer: 15,
       text: "Acht Fragen. Ein Antwortbogen pro Team – alle im Team können gleichzeitig tippen.",
       fragen: [
         { id: "q1", text: "In welchem Land gehen viele Familien an Weihnachten traditionell zu KFC?", antwort: "Japan", alternativen: [], punkte: 1 },
@@ -70,7 +72,7 @@ export const VORLAGE = {
       ],
     },
     {
-      id: "quiz2", art: "quiz", typ: "text", titel: "Pub Quiz · Runde 2", untertitel: "Design & Digital",
+      id: "quiz2", art: "quiz", typ: "text", titel: "Pub Quiz · Runde 2", untertitel: "Design & Digital", dauer: 15,
       text: "Heimspiel. Wer hier verliert, muss im Januar das Wiki aufräumen.",
       fragen: [
         { id: "q1", text: "Welche Farbe hat der HEX-Code #FF0000?", antwort: "Rot", alternativen: ["Red"], punkte: 1 },
@@ -84,7 +86,7 @@ export const VORLAGE = {
       ],
     },
     {
-      id: "bilder", art: "quiz", typ: "bild", titel: "Bilderrunde", untertitel: "Farbe des Jahres",
+      id: "bilder", art: "quiz", typ: "bild", titel: "Bilderrunde", untertitel: "Farbe des Jahres", dauer: 10,
       text: "Sechs Farbfelder. In welchem Jahr war das die Pantone-Farbe des Jahres? Das Jahr reicht für den Punkt.",
       fragen: [
         { id: "b1", text: "Welches Jahr?", bild: "/beispiel/farbe-1.png", antwort: "2023 · Viva Magenta", alternativen: ["2023"], punkte: 1 },
@@ -96,7 +98,7 @@ export const VORLAGE = {
       ],
     },
     {
-      id: "musik", art: "quiz", typ: "musik", titel: "Musikrunde", untertitel: "Erkennt das Lied",
+      id: "musik", art: "quiz", typ: "musik", titel: "Musikrunde", untertitel: "Erkennt das Lied", dauer: 10,
       text: "Die Spielleitung spielt die Ausschnitte bei allen gleichzeitig ab. Lautsprecher an!",
       fragen: [
         { id: "m1", text: "Lied 1", audio: "/beispiel/lied-1.wav", antwort: "Jingle Bells", alternativen: [], punkte: 1 },
@@ -105,13 +107,12 @@ export const VORLAGE = {
       ],
     },
     {
-      id: "finale-spiel", art: "spiel", titel: "Finale: Weltreise",
-      text: "Jedes Team öffnet das Spiel, teilt den Bildschirm im Teams-Raum und rät gemeinsam. Die Spielleitung trägt die Punkte ein.",
+      id: "finale-spiel", art: "spiel", titel: "Finale: Weltreise", dauer: 20,
+      text: "Alle sind in derselben City-Guesser-Lobby. Nach jeder Runde bekommt das Team der Person, die am nächsten dran war, zwei Punkte.",
       links: [
-        { text: "City Guesser", url: "https://virtualvacation.us/guess" },
-        { text: "skribbl.io", url: "https://skribbl.io" },
+        { text: "City Guesser – zur Lobby", url: "https://virtualvacation.us/guess" },
       ],
     },
-    { id: "finale", art: "finale", titel: "Siegerehrung", text: "Podium, Auszeichnungen und der Zeitraffer der Leinwand." },
+    { id: "finale", art: "finale", titel: "Siegerehrung", dauer: 10, text: "Podium, Auszeichnungen und der Zeitraffer der Leinwand." },
   ],
 };

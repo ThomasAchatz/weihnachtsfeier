@@ -52,11 +52,37 @@ export function avatarSprite(farbe, extra, frame = 0, rechts = true, blinzeln = 
   const key = `${farbe}|${extra}|${frame}|${rechts}|${blinzeln}`;
   let c = cache.get(key);
   if (c) return c;
-  c = document.createElement("canvas");
+  c = baueFigur(PALETTE[farbe] || PALETTE[4], farbe === 3, [ZUBEHOER[extra]], frame, rechts, blinzeln);
+  cache.set(key, c);
+  return c;
+}
+
+// Sonderfiguren für die Dorfbühne: Elch (mit roter Nase) und Weihnachtsmann (mit Bart und Gürtel)
+const SONDER = {
+  elch: { basis: "#8A5A3B", teile: [ZUBEHOER.geweih, { dx: 8, dy: 4, px: ["r"], farben: { r: "#E8432E" } }] },
+  weihnachtsmann: {
+    basis: "#E8432E",
+    teile: [
+      ZUBEHOER.muetze,
+      { dx: 1, dy: 8, px: ["ttttytt"], farben: { t: "#1E1C1A", y: "#F7C51E" } },
+      { dx: 3, dy: 5, px: ["wwwwww", "wwwwww", ".wwww.", "..ww.."], farben: { w: "#FFFFFF" } },
+    ],
+  },
+};
+export function sonderFigur(art, frame = 0, rechts = true) {
+  const key = `sonder|${art}|${frame}|${rechts}`;
+  let c = cache.get(key);
+  if (c) return c;
+  const d = SONDER[art];
+  c = baueFigur(d.basis, false, d.teile, frame, rechts, false);
+  cache.set(key, c);
+  return c;
+}
+
+function baueFigur(basis, dunkel, teile, frame, rechts, blinzeln) {
+  let c = document.createElement("canvas");
   c.width = SPRITE.b; c.height = SPRITE.h;
   const g = c.getContext("2d");
-  const basis = PALETTE[farbe] || PALETTE[4];
-  const dunkel = farbe === 3;
   const farben = {
     o: TINTE, b: basis, s: dunkler(basis), f: PAPIER, e: TINTE, w: dunkel ? "#55504A" : heller(basis),
   };
@@ -76,8 +102,7 @@ export function avatarSprite(farbe, extra, frame = 0, rechts = true, blinzeln = 
   };
   zeichne(KOERPER, 0, bob, farben);
   zeichne([FUESSE[frame % 4]], 0, 10, { o: TINTE });
-  const z = ZUBEHOER[extra];
-  if (z) zeichne(z.px, z.dx, z.dy + bob, z.farben);
+  for (const z of teile) if (z) zeichne(z.px, z.dx, z.dy + bob, z.farben);
   if (!rechts) {
     const s = document.createElement("canvas");
     s.width = c.width; s.height = c.height;
@@ -86,7 +111,6 @@ export function avatarSprite(farbe, extra, frame = 0, rechts = true, blinzeln = 
     sg.drawImage(c, 0, 0);
     c = s;
   }
-  cache.set(key, c);
   return c;
 }
 
@@ -118,6 +142,8 @@ const SYMBOLE = {
   haha: { px: [".ttttt.", "tyyyyyt", "ty.y.yt", "tyyyyyt", "ttttttt", "tyrrryt", ".ttttt."], f: { t: TINTE, y: "#F7C51E", r: "#E8432E" } },
   prost: { px: ["wwwww..", "yyyyytt", "yyyyy.t", "yyyyy.t", "yyyyytt", "yyyyy..", "ttttt.."], f: { w: "#FFFFFF", y: "#F28C28", t: TINTE } },
   ausruf: { px: ["..t..", "..t..", "..t..", "..t..", ".....", "..t.."], f: { t: TINTE } },
+  winken: { px: ["y.y.y..", "y.y.y.y", "yyyyy.y", "yyyyyyy", ".yyyyyy", ".yyyyy.", "..yyy.."], f: { y: "#F7C51E" } },
+  note: { px: ["..tt", "..tt", "..t.", "..t.", "ttt.", "tt.."], f: { t: "#F7C51E" } },
 };
 
 const symbolCache = new Map();

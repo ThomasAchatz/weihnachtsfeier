@@ -5,9 +5,46 @@ import { avatarHtml, flaggeHtml } from "./sprites.js";
 import { Tafel } from "./fallblatt.js";
 import { zeitraffer } from "./leinwand.js";
 import { spiele } from "./ton.js";
+import { qrSvg } from "./qr.js";
+import { einbettenHtml } from "./spotify.js";
 
 const nr2 = (n) => zweistellig(n);
+const BS_MAX = 3;
 const teamFarbe = (t) => TEAMFARBEN[(t?.farbe ?? 0) % TEAMFARBEN.length];
+
+// Daumen in 5 Stufen (1 = runter … 5 = hoch), gezeichnet als Pixel
+const DAUMEN_PX = [
+  ".....##.....",
+  "....#yy#....",
+  "....#yy#....",
+  "...#yyy#....",
+  "..#yyyy#####",
+  "##yyyyyyyyy#",
+  "#cyyyyy#####",
+  "#cyyyyyyyyy#",
+  "#cyyyy######",
+  "#cyyyyyyyyy#",
+  "##yyyyy####.",
+  ".#######....",
+];
+const DAUMEN_SVG = (() => {
+  let r = "";
+  DAUMEN_PX.forEach((z, y) => [...z].forEach((c, x) => {
+    if (c === ".") return;
+    r += `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${c === "#" ? "var(--tinte)" : c === "c" ? "var(--papier-3)" : "var(--daumen, var(--gelb))"}"/>`;
+  }));
+  return `<svg viewBox="0 0 12 12" class="daumen__bild" aria-hidden="true" shape-rendering="crispEdges">${r}</svg>`;
+})();
+export const DAUMEN_TEXT = ["Mies", "Naja", "Geht so", "Gut", "Spitze!"];
+export function daumenHtml(gewaehlt = 0, klein = false) {
+  return `<div class="daumen ${klein ? "daumen--klein" : ""}" role="radiogroup" aria-label="Bewertung">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="daumen__k daumen__k--${n}" data-bw="${n}" role="radio" aria-checked="${n === gewaehlt}" title="${DAUMEN_TEXT[n - 1]}">${DAUMEN_SVG}<span>${DAUMEN_TEXT[n - 1]}</span></button>`).join("")}</div>`;
+}
+export const minSek = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${zweistellig(s % 60)}`; };
+
+// gleiche Punkte = gleicher Platz (1, 2, 2, 4)
+export function rangPlaetze(werte) {
+  return werte.map((w, i) => werte.findIndex((x) => x === w) + 1 || i + 1);
+}
 
 function kurzName(name, max = 14) {
   const teile = String(name || "").trim().split(/\s+/);
@@ -26,8 +63,9 @@ export class Buehne {
 
   mount(root) {
     this.root = root;
-    root.innerHTML = `<div class="bn" data-bn></div>`;
+    root.innerHTML = `<div class="bn-uhr" data-bnuhr hidden><p class="mono" data-bnuhrtitel></p><b data-bnuhrzeit></b></div><div class="bn" data-bn></div>`;
     this.bn = root.querySelector("[data-bn]");
+    this.uhr = root.querySelector("[data-bnuhr]");
   }
 
   zeigen(an) { this.sichtbar = an; }
@@ -57,12 +95,24 @@ export class Buehne {
     if (modus === "auslosung" && st.teams) { key = `auslosung:${st.buehne.t}`; rendern = () => this.auslosung(st, true); }
     else if (modus === "stand") { key = `stand:${st.buehne.t}`; rendern = () => this.punktestand(st, st.buehne.k); }
     else if (modus === "zeitraffer") { key = `zeitraffer:${st.buehne.t}`; rendern = () => this.zeitrafferAnsicht(st); }
+    else if (modus === "ablauf") { key = `ablauf:${st.buehne.t}`; rendern = () => this.ablauf(st); }
+    else if (modus === "bsErgebnis" && st.karten) { key = `bsErgebnis:${st.buehne.t}`; rendern = () => this.bsErgebnis(st); }
     else if (modus === "podium" || (k?.art === "finale" && st.finale?.stufe > 0)) { key = `podium`; rendern = () => this.podium(st); }
     else if (!k) { key = "warten"; rendern = () => this.warten(st); }
     else if (k.art === "quiz") { key = `quiz:${k.id}:${k.phase === "aufloesung" ? "a" : k.phase}`; rendern = () => this.quiz(st, k); }
     else if (k.art === "teams" && st.teams) { key = `teams-fertig:${k.id}`; rendern = () => this.auslosung(st, false); }
     else { key = `${k.art}:${k.id}`; rendern = () => (typeof this[k.art] === "function" ? this[k.art](st, k) : this.warten(st)); }
+    let alt = null;
     if (key !== this.modusKey) {
+      const vorher = this.modusKey;
+      // weich überblenden: das alte Bild legt sich kurz darüber und verblasst
+      if (vorher && this.sichtbar && this.bn.childElementCount && !this.app.vorschau && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        alt = this.bn.cloneNode(true);
+        alt.removeAttribute("data-bn");
+        alt.classList.add("bn-alt");
+        alt.setAttribute("aria-hidden", "true");
+        alt.inert = true;
+      }
       this.aufraeumen();
       this.modusKey = key;
       this.bn.className = "bn";
@@ -70,9 +120,36 @@ export class Buehne {
       this.neu = true;
       const sc = this.bn.closest(".ansichten");
       if (sc && this.sichtbar) sc.scrollTop = 0; // neues Bild beginnt oben
+      if (vorher) this.app.neuAuf?.("buehne");
     }
     rendern();
     this.neu = false;
+    if (alt) {
+      this.root.querySelector(".bn-alt")?.remove();
+      this.root.appendChild(alt);
+      this.bn.classList.add("bn--rein");
+      alt.addEventListener("animationend", () => alt.remove(), { once: true });
+      this.spaeter(900, () => { alt.remove(); this.bn.classList.remove("bn--rein"); });
+    }
+    this.uhrAktualisieren(st);
+  }
+
+  // Große Uhr oben auf der Bühne, solange die Regie einen Countdown laufen lässt (z. B. Pause)
+  uhrAktualisieren(st) {
+    if (!this.uhr) return;
+    const t = st?.timer;
+    const rest = t?.ende ? t.ende - this.app.netz.jetzt() : -1;
+    const an = !!t?.ende && rest > -60000;
+    if (this.uhr.hidden === an) this.uhr.hidden = !an;
+    if (!an) return;
+    const titel = t.titel || "Countdown";
+    const tEl = this.uhr.querySelector("[data-bnuhrtitel]");
+    if (tEl.textContent !== titel) tEl.textContent = titel;
+    const z = rest > 0 ? dauerText(rest) : "0:00";
+    const zEl = this.uhr.querySelector("[data-bnuhrzeit]");
+    if (zEl.textContent !== z) zEl.textContent = z;
+    this.uhr.classList.toggle("knapp", rest < 30000);
+    this.uhr.classList.toggle("um", rest <= 0);
   }
 
   kopf(nr, titel, unter = "", gesamt = 0) {
@@ -129,6 +206,7 @@ export class Buehne {
 
   // ── Black Stories ─────────────────────────────────────
   stories(st, k) {
+    if (k.modus === "karten" && st.karten) return this.karten(st, k);
     this.bn.classList.add("bn--nacht");
     const s = k.story;
     const ich = this.app.ich;
@@ -171,6 +249,118 @@ export class Buehne {
         ${buzz.length ? `<ol class="bs-buzzliste">${buzz.map((b, i) => { const p = this.app.person(b.p); return p ? `<li class="${b.p === ich ? "ist-ich" : ""}"><span class="mono">${i + 1}</span>${avatarHtml(p)}<span>${esc(p.name)}</span></li>` : ""; }).join("")}</ol>` : ""}`, danach: (el) => el.querySelector("[data-buzz]")?.addEventListener("click", () => this.app.buzz()) },
       k.erledigt?.length ? { id: "erledigt", klasse: "bs-erledigt", html: `<p class="mono">Gelöst</p><ul>${k.erledigt.map((e) => { const p = e.von ? this.app.person(e.von) : null; return `<li><b>${esc(e.titel)}</b> ${p ? "· " + esc(p.name) : "· niemand"}</li>`; }).join("")}</ul>` } : null,
     ].filter(Boolean));
+  }
+
+  // ── Black Stories mit echten Karten ─────────────────
+  karten(st, k) {
+    this.bn.classList.add("bn--nacht", "bn--karten");
+    const kt = st.karten;
+    const r = kt.runden.find((x) => x.id === kt.aktiv) || null;
+    const team = (id) => st.teams?.find((t) => t.id === id) || null;
+    const karte = (id) => kt.liste.find((c) => c.id === id) || null;
+    const bloecke = [{ id: "kopf", html: this.kopf(k.nr, k.titel, k.untertitel || "Mit euren eigenen Karten", st.programm.length) }];
+    if (!r) {
+      const meine = kt.liste.filter((c) => c.p === this.app.ich).length;
+      const leute = [...new Set(kt.liste.map((c) => c.p))].map((pid) => this.app.person(pid)).filter(Boolean);
+      bloecke.push({
+        id: "einladung-" + kt.liste.length + ":" + leute.length, klasse: "bk-einladung",
+        html: `<h2 class="bk-titel">Habt ihr Black Stories zu Hause?</h2>
+          <ol class="bk-regeln">
+            <li><b>Nur wenn du das Spiel kennst:</b> Fotografiere bis zu ${BS_MAX} Karten – <b>nur die Vorderseite</b>. Die Lösung behältst du für dich.</li>
+            <li>Du <b>liest deine Karte vor</b> und beantwortest die Fragen mit Ja, Nein oder Egal.</li>
+            <li><b>Ein anderes Team rät</b> – jedes Team ist einmal dran. ${minSek(kt.limit)} Minuten Zeit, jeder Tipp kostet ${Math.round(kt.strafe / 1000)} Sekunden.</li>
+            <li>Danach bewerten alle anderen mit dem Daumen, wie gut das Team gerätselt hat.</li>
+          </ol>
+          <div class="bk-stapel"><p class="mono">Schon eingegangen · ${kt.liste.length} ${kt.liste.length === 1 ? "Karte" : "Karten"}</p>
+            ${leute.length ? `<ul class="bk-leute">${leute.map((p) => `<li>${avatarHtml(p)}<span>${esc(kurzName(p.name, 12))}</span><b class="mono">${kt.liste.filter((c) => c.p === p.id).length}×</b></li>`).join("")}</ul>` : `<p class="bn-text">Noch keine – du kannst die erste schicken.</p>`}
+          </div>`,
+      });
+      bloecke.push({ id: "qr-" + (this.app.karteToken || "") + meine, klasse: "bk-qr", html: this.qrHtml(meine, kt) });
+    } else {
+      const c = karte(r.karte);
+      const erzaehler = c ? this.app.person(c.p) : null;
+      const t = team(r.team);
+      const tf = t ? teamFarbe(t) : null;
+      const strafe = (r.tipps || 0) * kt.strafe;
+      const phaseText = { bereit: "Gleich geht’s los", laeuft: "Die Uhr läuft", pause: "Pause", bewertung: r.geloest ? "Gelöst!" : "Nicht gelöst", fertig: r.geloest ? "Gelöst!" : "Nicht gelöst" }[r.phase];
+      bloecke.push({
+        id: "karte-" + r.karte, klasse: "bk-karte",
+        html: `${erzaehler ? `<p class="bk-erzaehler">${avatarHtml(erzaehler)}<span><small class="mono">liest vor</small><b>${esc(erzaehler.name)}</b></span></p>` : ""}
+          <figure class="bk-foto">${c?.bild ? `<img src="${esc(c.bild)}" alt="Black-Stories-Karte von ${esc(erzaehler?.name || "")}">` : `<div class="bk-foto__leer">?</div>`}</figure>`,
+      });
+      const ende = r.phase === "bewertung" || r.phase === "fertig";
+      bloecke.push({
+        id: `runde-${r.id}-${r.phase}-${r.tipps}-${r.lauf}-${r.start}`, klasse: `bk-runde bk-runde--${r.phase}`,
+        html: `<div class="bk-team" style="--team:${tf?.hex || "var(--rot)"};--team-text:${tf?.text || "#fff"}"><small class="mono">Es rät</small>${t ? flaggeHtml(t.flagge, "flagge--gross") : ""}<b>${esc(t?.name || "?")}</b></div>
+          <div class="bk-uhr"><p class="mono">${esc(phaseText)}</p>
+            ${ende ? `<b class="bk-uhr__zeit">${minSek((r.zeit || 0) + strafe)}</b>` : `<b class="bk-uhr__zeit" data-bslauf data-lauf="${r.lauf || 0}" data-start="${r.phase === "laeuft" ? r.start : ""}" data-limit="${kt.limit}">${minSek(kt.limit - (r.lauf || 0))}</b>`}
+            <p class="bk-uhr__unter mono">${ende ? (r.geloest ? `davon ${minSek(strafe)} Strafzeit` : esc(r.grund || "Lösung kommt vom Erzähler")) : "noch übrig · Strafzeit zählt extra"}</p>
+          </div>
+          <div class="bk-tipps"><p class="mono">Tipps</p><div class="bk-tipps__reihe">${Array.from({ length: Math.max(3, r.tipps || 0) }, (_, i) => `<span class="bk-tipp ${i < (r.tipps || 0) ? "is-an" : ""}">${i < (r.tipps || 0) ? "+" + Math.round(kt.strafe / 1000) + "s" : ""}</span>`).join("")}</div></div>
+          ${ende ? `<div class="bk-ergebnis bk-ergebnis--${r.geloest ? "ja" : "nein"}"><span class="stempel stempel--${r.geloest ? "ja" : "nein"} stempel--ruhig">${r.geloest ? "Gelöst" : "Nicht gelöst"}</span></div>` : ""}`,
+      });
+      if (r.phase === "bewertung") {
+        const ichTeam = st.teams?.find((x) => x.mitglieder.includes(this.app.ich))?.id;
+        const darf = this.app.ich && ichTeam !== r.team && !this.app.vorschau;
+        const meins = this.app.bewertungVon?.(r.id) || 0;
+        bloecke.push({
+          id: "bewertung-" + r.id + ":" + meins + ":" + darf, klasse: "bk-bewertung",
+          html: `<p class="mono">Bewertung · ${r.stimmen} ${r.stimmen === 1 ? "Stimme" : "Stimmen"}</p>
+            <h3>Wie gut hat ${esc(t?.name || "das Team")} gerätselt?</h3>
+            ${darf ? daumenHtml(meins) : `<p class="bn-text">${ichTeam === r.team ? "Die anderen bewerten euch gerade. Daumen drücken!" : "Die Gäste bewerten gerade."}</p>`}`,
+          danach: (el) => el.querySelectorAll("[data-bw]").forEach((b) => b.addEventListener("click", () => this.app.bewerten?.(r.id, Number(b.dataset.bw)))),
+        });
+      }
+    }
+    const fertig = kt.runden.filter((x) => (x.phase === "bewertung" || x.phase === "fertig") && x.id !== kt.aktiv);
+    if (fertig.length) {
+      bloecke.push({
+        id: "bisher-" + fertig.map((x) => x.id + x.geloest).join(","), klasse: "bk-bisher",
+        html: `<p class="mono">Schon gespielt</p><ol>${fertig.map((x) => { const t = team(x.team); return `<li style="--team:${t ? teamFarbe(t).hex : "#888"}"><span class="qz-mini__punkt"></span><b>${esc(t?.name || "?")}</b><span class="mono">${x.geloest ? "gelöst" : "nicht gelöst"}</span></li>`; }).join("")}</ol>
+          <p class="bn-text bk-bisher__hinweis">Wer wie viele Punkte bekommt, deckt die Spielleitung am Ende mit Trommelwirbel auf.</p>`,
+      });
+    }
+    setzeBloecke(this.bn, bloecke);
+  }
+
+  qrHtml(meine, kt) {
+    const token = this.app.karteToken;
+    if (this.app.vorschau || this.app.beamer) return `<p class="mono">Dein persönlicher QR-Code</p><p class="bn-text">Jeder Gast sieht hier seinen eigenen Code.</p>`;
+    if (!token) return `<p class="mono">Dein persönlicher QR-Code</p><p class="bn-text">Wird geladen …</p>`;
+    const url = `${location.origin}/karte#${token}`;
+    return `<p class="mono">Dein persönlicher QR-Code</p>
+      <div class="bk-qr__code">${qrSvg(url, { rand: 2 })}</div>
+      <p class="bk-qr__text">Mit dem Handy scannen. Das Handy weiß dann, dass du es bist.</p>
+      <p class="mono bk-qr__stand">${meine ? `Du hast ${meine} von ${BS_MAX} Karten geschickt` : `Höchstens ${BS_MAX} Karten pro Person`}</p>`;
+  }
+
+  // ── Black Stories: Ergebnis mit Trommelwirbel ─────────
+  bsErgebnis(st) {
+    this.bn.classList.add("bn--nacht");
+    const kt = st.karten;
+    const erg = kt.ergebnis || {};
+    const teams = [...(st.teams || [])].sort((a, b) => (erg[b.id]?.gesamt ?? -1) - (erg[a.id]?.gesamt ?? -1) || (erg[a.id]?.zeit ?? 1e12) - (erg[b.id]?.zeit ?? 1e12));
+    const raenge = rangPlaetze(teams.map((t) => erg[t.id]?.gesamt ?? -1));
+    const aufdecken = this.neu && teams.length > 1 && !this.app.vorschau;
+    const html = `<div class="ps-kopf"><p class="mono">Black Stories · Auswertung</p><h1 class="ps-titel">Wer hat’s geknackt?</h1>
+        <p class="bn-text">Gelöst nach Zeit (mit ${Math.round(kt.strafe / 1000)} s je Tipp): 4 · 3 · 2 · 1 Punkte. Dazu bis zu +2 aus eurer Daumen-Wertung.</p></div>
+      <ol class="bse-liste">${teams.map((t, i) => {
+        const e = erg[t.id];
+        const tf = teamFarbe(t);
+        const was = !e ? "hat nicht geraten" : e.geloest ? `gelöst in ${minSek(e.zeit)}${e.tipps ? ` · ${e.tipps} ${e.tipps === 1 ? "Tipp" : "Tipps"}` : " · ohne Tipp"}` : "nicht gelöst";
+        const wertung = e?.schnitt != null ? `Daumen ⌀ ${e.schnitt.toFixed(1).replace(".", ",")} → +${e.bonus}` : e ? "keine Wertung" : "";
+        return `<li class="bse-zeile ${aufdecken ? "ps-team--zu" : ""}" data-platz="${i}" style="--team:${tf.hex};--i:${i}">
+          <span class="bse-rang">${raenge[i]}</span>
+          ${flaggeHtml(t.flagge, "flagge--gross")}
+          <span class="bse-name"><b>${esc(t.name)}</b><small class="mono">${esc(was)}</small></span>
+          <span class="bse-teile mono">${e ? `<span>Zeit ${e.punkte}</span><span>Daumen +${e.bonus}</span>` : ""}${wertung ? `<small>${esc(wertung)}</small>` : ""}</span>
+          <span class="bse-zahl" data-zahl="${e?.gesamt || 0}" data-von="0">0</span>
+        </li>`;
+      }).join("")}</ol>`;
+    setzeBloecke(this.bn, [{
+      id: "bse-" + JSON.stringify(erg), klasse: "ps bse", html,
+      danach: (el) => { if (aufdecken) this.trommelwirbel(el, null, { abstand: 1300, wirbel: 2600 }); else el.querySelectorAll("[data-zahl]").forEach((z) => this.zahlRollen(z)); },
+    }]);
   }
 
   stempel(wert) {
@@ -297,8 +487,13 @@ export class Buehne {
   musikHtml(k) {
     const m = this.app.musikJetzt;
     const f = m && m.k === k.id ? (k.fragen || []).find((x) => x.id === m.frage) : null;
+    const nr = f ? (k.fragen || []).indexOf(f) + 1 : 0;
     return `<div class="platte ${f ? "platte--dreht" : ""}"><span></span></div>
-      <p class="mono">${f ? `Jetzt läuft: ${esc(f.text)}` : "Die Spielleitung startet die Ausschnitte bei allen gleichzeitig."}</p>`;
+      <div class="qz-musik__text">
+        <p class="mono">${f ? `Lied ${nr} · ${m.quelle === "spotify" ? "über Spotify" : "läuft"}` : "Musikrunde"}</p>
+        <p class="qz-musik__frage">${f ? esc(f.text) : "Die Spielleitung startet die Ausschnitte bei allen gleichzeitig."}</p>
+        ${f && m.dauer ? `<div class="qz-musik__balken"><i data-musikbalken data-start="${m.start}" data-dauer="${m.dauer}"></i></div>` : ""}
+      </div>`;
   }
 
   aufloesung(st, k) {
@@ -319,7 +514,7 @@ export class Buehne {
         ${f.bild ? `<img class="qz-frage__bild" src="${esc(f.bild)}" alt="">` : ""}
         ${f.audio ? `<p class="mono qz-frage__audio">Hörprobe · <button class="knopf knopf--leise" data-hoer="${esc(f.audio)}">noch mal anhören</button></p>` : ""}`,
         danach: (el) => el.querySelector("[data-hoer]")?.addEventListener("click", (e) => this.app.hoerprobe(e.currentTarget.dataset.hoer)) },
-      stufe >= 1 ? { id: `antwort-${f.id}`, klasse: "qz-antwort", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text"><mark>${esc(f.antwort || "")}</mark></p>` } : { id: "antwort-wartet", klasse: "qz-antwort qz-antwort--wartet", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text">…</p>` },
+      stufe >= 1 ? { id: `antwort-${f.id}`, klasse: "qz-antwort", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text"><mark>${esc(f.antwort || "")}</mark></p>${f.spotifyUri && !this.app.vorschau ? einbettenHtml(f.spotifyUri) : ""}` } : { id: "antwort-wartet", klasse: "qz-antwort qz-antwort--wartet", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text">…</p>` },
       stufe >= 2 ? { id: `teams-${f.id}`, klasse: "qz-teams", html: `<ol>${(f.ergebnisse || []).map((e, j) => {
         const t = teamName(e.team);
         if (!t) return "";
@@ -341,18 +536,25 @@ export class Buehne {
   }
 
   // ── Punktestand ──────────────────────────────────────
+  // Beim ersten Zeigen wird von hinten nach vorn aufgedeckt, Platz 1 mit Trommelwirbel.
   punktestand(st, kid) {
     const teams = st.teams || [];
     const sortiert = [...teams].sort((a, b) => (b.punkte?.gesamt || 0) - (a.punkte?.gesamt || 0));
     const max = Math.max(1, ...teams.map((t) => t.punkte?.gesamt || 0));
     const k = st.programm.find((x) => x.id === kid);
+    const raenge = rangPlaetze(sortiert.map((t) => t.punkte?.gesamt || 0));
+    const aufdecken = this.neu && sortiert.length > 1 && !this.app.vorschau;
+    if (!sortiert.length) {
+      setzeBloecke(this.bn, [{ id: "stand-leer", klasse: "ps", html: `<div class="ps-kopf"><p class="mono">Zwischenstand</p><h1 class="ps-titel">Noch keine Teams.</h1><p class="bn-text">Sobald ausgelost ist, steht hier, wer vorne liegt.</p></div>` }]);
+      return;
+    }
     const html = `<div class="ps-kopf"><p class="mono">${k ? esc(k.titel) + " ist vorbei" : "Zwischenstand"}</p><h1 class="ps-titel">Stand der Dinge.</h1></div>
       <ol class="ps-liste">${sortiert.map((t, i) => {
         const tf = teamFarbe(t);
         const n = t.punkte?.gesamt || 0;
         const vorher = this.letztePunkte[t.id] ?? 0;
-        return `<li class="ps-team" style="--team:${tf.hex};--team-text:${tf.text};--i:${i};--anteil:${n / max};--vorher:${Math.min(1, vorher / max)}">
-          <span class="ps-team__rang">${i + 1}</span>
+        return `<li class="ps-team ${aufdecken ? "ps-team--zu" : ""}" data-platz="${i}" style="--team:${tf.hex};--team-text:${tf.text};--i:${i};--anteil:${n / max};--vorher:${Math.min(1, vorher / max)}">
+          <span class="ps-team__rang">${raenge[i]}</span>
           ${flaggeHtml(t.flagge, "flagge--gross")}
           <span class="ps-team__name">${esc(t.name)}</span>
           <span class="ps-team__balken"><i></i></span>
@@ -360,7 +562,45 @@ export class Buehne {
           ${n > vorher ? `<span class="ps-team__plus mono">+${n - vorher}</span>` : ""}
         </li>`;
       }).join("")}</ol>`;
-    setzeBloecke(this.bn, [{ id: "stand-" + sortiert.map((t) => t.id + ":" + (t.punkte?.gesamt || 0)).join(","), klasse: "ps", html, danach: (el) => this.zaehleHoch(el, teams) }]);
+    setzeBloecke(this.bn, [{
+      id: "stand-" + sortiert.map((t) => t.id + ":" + (t.punkte?.gesamt || 0)).join(","), klasse: "ps", html,
+      danach: (el) => { if (aufdecken) this.trommelwirbel(el, teams); else this.zaehleHoch(el, teams); },
+    }]);
+  }
+
+  // Deckt Zeilen ([data-platz]) von hinten nach vorn auf. Vor Platz 1: Wirbel, dann Tusch und Konfetti.
+  trommelwirbel(el, teams = null, { abstand = 1100, wirbel = 2400 } = {}) {
+    const zeilen = [...el.querySelectorAll("[data-platz]")].sort((a, b) => Number(b.dataset.platz) - Number(a.dataset.platz));
+    if (teams) for (const t of teams) this.letztePunkte[t.id] = t.punkte?.gesamt || 0;
+    let zeit = 700;
+    zeilen.forEach((z, i) => {
+      const letzte = i === zeilen.length - 1;
+      if (letzte) {
+        this.spaeter(zeit, () => { z.classList.add("ps-team--spannung"); spiele("wirbel"); });
+        zeit += wirbel;
+      }
+      this.spaeter(zeit, () => {
+        z.classList.remove("ps-team--zu", "ps-team--spannung");
+        z.classList.add("ps-team--auf");
+        this.zahlRollen(z.querySelector("[data-zahl]"));
+        if (letzte) { spiele("tusch"); if (this.sichtbar) konfetti(undefined, 160); }
+        else spiele("stempel");
+      });
+      zeit += abstand;
+    });
+  }
+
+  zahlRollen(z) {
+    if (!z) return;
+    const ziel = Number(z.dataset.zahl), von = Number(z.dataset.von || 0);
+    if (ziel === von) { z.textContent = ziel; return; }
+    const t0 = performance.now() + 150;
+    const schritt = (t) => {
+      const a = Math.max(0, Math.min(1, (t - t0) / 1100));
+      z.textContent = Math.round(von + (ziel - von) * (1 - (1 - a) ** 3));
+      if (a < 1) requestAnimationFrame(schritt);
+    };
+    requestAnimationFrame(schritt);
   }
 
   zaehleHoch(el, teams) {
@@ -379,13 +619,69 @@ export class Buehne {
     spiele("trommel");
   }
 
+  // ── Ablauf des Abends ────────────────────────────────
+  ablauf(st) {
+    const f = st.feier || {};
+    const [h, m] = String(f.beginn || "19:30").split(":").map(Number);
+    let minute = (h || 0) * 60 + (m || 0);
+    const uhr = (x) => `${zweistellig(Math.floor(x / 60) % 24)}:${zweistellig(x % 60)}`;
+    const zeilen = st.programm.map((k) => {
+      const von = minute;
+      minute += Number(k.dauer) || 0;
+      const zustand = k.id === st.aktiv ? "jetzt" : k.status === "fertig" ? "fertig" : "spaeter";
+      return { k, von, zustand };
+    });
+    const fertig = zeilen.filter((z) => z.zustand === "fertig").length;
+    const jetzt = zeilen.findIndex((z) => z.zustand === "jetzt");
+    const html = `<div class="ab-kopf">
+        <p class="mono">${esc(f.team || "")} · ${esc(datumText(f.datum))} · ${esc(f.beginn || "")}–${esc(f.ende || "")} Uhr</p>
+        <h1 class="ab-titel">Der Abend.</h1>
+        <p class="bn-text">${jetzt >= 0 ? `Gerade läuft <b>${esc(zeilen[jetzt].k.titel)}</b>.` : fertig ? `${fertig} von ${zeilen.length} Programmpunkten geschafft.` : "So ungefähr läuft’s – die Zeiten sind grob geplant."}</p>
+      </div>
+      <ol class="ab-liste">${zeilen.map(({ k, von, zustand }, i) => `<li class="ab-punkt ab-punkt--${zustand}" style="--i:${i}">
+          <span class="ab-punkt__zeit mono">${uhr(von)}</span>
+          <span class="ab-punkt__marke" aria-hidden="true">${zustand === "fertig" ? "✓" : zustand === "jetzt" ? "" : ""}</span>
+          <span class="ab-punkt__text"><b>${esc(k.titel)}</b>${k.untertitel ? `<small>${esc(k.untertitel)}</small>` : ""}</span>
+          <span class="ab-punkt__dauer mono">${zustand === "jetzt" ? "jetzt" : `${k.dauer} min`}</span>
+        </li>`).join("")}
+        <li class="ab-punkt ab-punkt--ende"><span class="ab-punkt__zeit mono">${uhr(minute)}</span><span class="ab-punkt__marke" aria-hidden="true"></span><span class="ab-punkt__text"><b>Ausklang</b><small>offenes Ende im Dorf</small></span><span></span></li>
+      </ol>`;
+    setzeBloecke(this.bn, [{ id: "ablauf-" + zeilen.map((z) => z.zustand[0] + z.k.dauer).join(""), klasse: "ab", html }]);
+  }
+
   // ── Spiel (externe Spiele) ───────────────────────────
   spiel(st, k) {
     const teams = st.teams || [];
+    const team = (id) => teams.find((t) => t.id === id);
+    // Neuer Link: Knopf pulsiert, bis man ihn angeklickt hat (oder 15 Minuten vergangen sind)
+    const geklickt = Number(speicher("wf-link-" + k.id) || 0);
+    const neu = k.linkNeu && k.linkNeu > geklickt && this.app.netz.jetzt() - k.linkNeu < 15 * 60 * 1000;
+    const wr = k.weltreise || [];
+    const letzte = wr[wr.length - 1];
+    const summe = {};
+    for (const e of wr) summe[e.team] = (summe[e.team] || 0) + e.n;
+    for (const [id, n] of Object.entries(k.punkte || {})) summe[id] = (summe[id] || 0) + n;
+    const tl = (t) => t ? `style="--team:${teamFarbe(t).hex};--team-text:${teamFarbe(t).text}"` : "";
     setzeBloecke(this.bn, [
       { id: "kopf", html: this.kopf(k.nr, k.titel, k.untertitel, st.programm.length) + `<p class="bn-text">${esc(k.text)}</p>` },
-      { id: "links", klasse: "sp-links", html: (k.links || []).map((l, i) => `<a class="sp-link" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><span class="mono">${nr2(i + 1)}</span><span class="sp-link__name">${esc(l.text || l.url)}</span><span class="sp-link__pfeil" aria-hidden="true">↗</span></a>`).join("") || `<p class="mono">Die Links folgen.</p>` },
-      teams.length && Object.keys(k.punkte || {}).length ? { id: "punkte", klasse: "sp-punkte", html: `<p class="mono">Punkte dieser Runde</p><ol>${[...teams].sort((a, b) => (k.punkte[b.id] || 0) - (k.punkte[a.id] || 0)).map((t) => `<li style="--team:${teamFarbe(t).hex}"><span class="qz-mini__punkt"></span><span>${esc(t.name)}</span><b>${k.punkte[t.id] ?? "–"}</b></li>`).join("")}</ol>` } : null,
+      {
+        id: "links-" + (neu ? k.linkNeu : "alt"), klasse: "sp-links",
+        html: (k.links || []).map((l, i) => `<a class="sp-link ${neu ? "sp-link--neu" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" data-splink><span class="mono">${nr2(i + 1)}</span><span class="sp-link__name">${esc(l.text || l.url)}</span><span class="sp-link__pfeil" aria-hidden="true">↗</span>${neu ? `<span class="sp-link__neu mono">Neuer Link</span>` : ""}</a>`).join("") || `<p class="mono">Die Links folgen.</p>`,
+        danach: (el) => el.querySelectorAll("[data-splink]").forEach((a) => a.addEventListener("click", () => { speicher("wf-link-" + k.id, String(this.app.netz.jetzt())); a.classList.remove("sp-link--neu"); a.querySelector(".sp-link__neu")?.remove(); })),
+      },
+      letzte ? {
+        id: "wr-letzte-" + letzte.runde + "-" + wr.length, klasse: "wr-banner",
+        html: `<p class="mono">Runde ${letzte.runde} · am nächsten dran</p>
+          <div class="wr-banner__zeile" ${tl(team(letzte.team))}>${this.app.person(letzte.p) ? avatarHtml(this.app.person(letzte.p)) : ""}
+            <b>${esc(this.app.person(letzte.p)?.name || "Jemand")}</b>
+            <span class="wr-banner__team">${team(letzte.team) ? flaggeHtml(team(letzte.team).flagge) : ""}${esc(team(letzte.team)?.name || "")}</span>
+            <span class="wr-banner__plus">+${letzte.n}</span></div>`,
+      } : null,
+      wr.length > 1 ? {
+        id: "wr-liste-" + wr.length, klasse: "wr-liste",
+        html: `<p class="mono">Bisherige Runden</p><ol>${wr.slice(0, -1).reverse().map((e) => `<li ${tl(team(e.team))}><span class="mono">Runde ${e.runde}</span><b>${esc(this.app.person(e.p)?.name || "Jemand")}</b><span>${esc(team(e.team)?.name || "")}</span><b class="mono">+${e.n}</b></li>`).join("")}</ol>`,
+      } : null,
+      teams.length && Object.keys(summe).length ? { id: "punkte-" + JSON.stringify(summe), klasse: "sp-punkte", html: `<p class="mono">Punkte in diesem Spiel</p><ol>${[...teams].sort((a, b) => (summe[b.id] || 0) - (summe[a.id] || 0)).map((t) => `<li style="--team:${teamFarbe(t).hex}"><span class="qz-mini__punkt"></span><span>${esc(t.name)}</span><b>${summe[t.id] ?? "–"}</b></li>`).join("")}</ol>` } : null,
     ].filter(Boolean));
   }
 
@@ -406,7 +702,7 @@ export class Buehne {
     const platz = (r, i, sichtbar) => {
       const tf = teamFarbe(r.t);
       return `<div class="pd-platz pd-platz--${i + 1} ${sichtbar ? "pd-platz--offen" : ""}" style="--team:${tf.hex};--team-text:${tf.text}">
-        <div class="pd-platz__team">${sichtbar ? `${flaggeHtml(r.t.flagge, "flagge--gross")}<h2>${esc(r.t.name)}</h2><p class="pd-platz__punkte">${r.n} Punkte</p>
+        <div class="pd-platz__team">${sichtbar ? `${flaggeHtml(r.t.flagge, "flagge--gross")}<h2>${esc(r.t.name)}</h2><p class="pd-platz__punkte">${r.n} ${r.n === 1 ? "Punkt" : "Punkte"}</p>
           <ul class="pd-platz__leute">${r.t.mitglieder.map((pid) => this.app.person(pid)).filter(Boolean).map((p) => `<li>${avatarHtml(p)}</li>`).join("")}</ul>` : `<span class="pd-platz__frage">?</span>`}</div>
         <div class="pd-platz__sockel"><span>${i + 1}</span></div>
       </div>`;
@@ -471,6 +767,20 @@ export class Buehne {
   }
 
   tick() {
+    this.uhrAktualisieren(this.app.stand);
+    this.bn?.querySelectorAll("[data-musikbalken]").forEach((el) => {
+      const x = (this.app.netz.jetzt() - Number(el.dataset.start)) / (Number(el.dataset.dauer) * 1000);
+      el.style.width = `${Math.max(0, Math.min(1, x)) * 100}%`;
+    });
+    // Black Stories: Restzeit der Runde (ohne Strafzeit)
+    this.bn?.querySelectorAll("[data-bslauf]").forEach((el) => {
+      const start = Number(el.dataset.start || 0);
+      const lauf = Number(el.dataset.lauf || 0) + (start ? this.app.netz.jetzt() - start : 0);
+      const rest = Number(el.dataset.limit) - lauf;
+      const t = minSek(rest);
+      if (el.textContent !== t) el.textContent = t;
+      el.classList.toggle("knapp", rest < 60000);
+    });
     // Uhren auf der Bühne
     this.bn?.querySelectorAll("[data-ende]").forEach((el) => {
       const rest = Number(el.dataset.ende) - this.app.netz.jetzt();

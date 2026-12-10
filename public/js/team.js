@@ -12,6 +12,8 @@ export class Team {
     this.antworten = {};     // k -> f -> { v, p }
     this.flaggenFarbe = 3;
     this.sendeTimer = new Map();
+    this.sperren = new Map();    // "k:f" -> { p, bis } – wer gerade in einem Feld tippt
+    this.gemeldet = new Map();   // "k:f" -> Zeitpunkt der letzten eigenen Meldung
   }
 
   mount(root) {
@@ -37,7 +39,7 @@ export class Team {
   antwortLive(m) {
     (this.antworten[m.k] ||= {})[m.f] = { v: m.v, p: m.p };
     const feld = this.feld(m.k, m.f);
-    if (feld && document.activeElement !== feld && feld.value !== m.v) {
+    if (feld && (document.activeElement !== feld || this.gesperrt(`${m.k}:${m.f}`)) && feld.value !== m.v) {
       feld.value = m.v;
       feld.closest(".bogen__frage")?.classList.add("bogen__frage--neu");
       setTimeout(() => feld.closest(".bogen__frage")?.classList.remove("bogen__frage--neu"), 900);
@@ -49,6 +51,49 @@ export class Team {
   }
 
   feld(k, f) { return this.root?.querySelector(`[data-feld="${k}:${f}"]`); }
+
+  // Feldsperre: Wer tippt, hält das Feld für 6 Sekunden nach dem letzten Tastendruck.
+  tipptLive(m) {
+    const key = `${m.k}:${m.f}`;
+    if (m.p && m.p !== this.app.ich) this.sperren.set(key, { p: m.p, bis: m.bis || this.app.netz.jetzt() + 6000 });
+    else this.sperren.delete(key);
+    this.sperreZeigen(key);
+  }
+
+  gesperrt(key) {
+    const sp = this.sperren.get(key);
+    return !!sp && sp.p !== this.app.ich && sp.bis > this.app.netz.jetzt();
+  }
+
+  sperreZeigen(key) {
+    const feld = this.root?.querySelector(`[data-feld="${key}"]`);
+    if (!feld || feld.disabled) return;
+    const zu = this.gesperrt(key);
+    const frage = feld.closest(".bogen__frage");
+    frage?.classList.toggle("bogen__frage--gesperrt", zu);
+    feld.readOnly = zu;
+    const schild = frage?.querySelector("[data-tipptwer]");
+    if (zu) {
+      const name = this.app.person(this.sperren.get(key).p)?.name || "Jemand";
+      if (schild) schild.textContent = `${name} tippt …`;
+      feld.placeholder = `${name} tippt …`;
+      // Hat jemand anderes das Feld, gilt sein Stand – eigene Eingabe in der Zwischenzeit verwerfen
+      const [k, f] = key.split(":");
+      const w = this.antworten[k]?.[f];
+      if (document.activeElement === feld) { clearTimeout(this.sendeTimer.get(key)); feld.value = w?.v || ""; }
+    } else {
+      if (schild) schild.textContent = "";
+      feld.placeholder = "Antwort";
+    }
+  }
+
+  melde(kid, fid, aus) {
+    const key = `${kid}:${fid}`;
+    const jetzt = Date.now();
+    if (!aus && jetzt - (this.gemeldet.get(key) || 0) < 2000) return;
+    this.gemeldet.set(key, aus ? 0 : jetzt);
+    this.app.netz.sende(aus ? { t: "tippt", k: kid, f: fid, aus: true } : { t: "tippt", k: kid, f: fid });
+  }
 
   update(st) {
     if (!this.tm || !st) return;
@@ -77,14 +122,16 @@ export class Team {
           <h1 class="tm-kopf__name" data-teamname>${esc(team.name)}</h1>
           <button class="knopf knopf--leise" data-umbenennen>Namen ändern</button>
         </div>
-        <div class="tm-kopf__punkte"><p class="mono">Punkte</p><span class="tm-kopf__zahl">${team.punkte?.gesamt || 0}</span><p class="mono">Platz ${rang} von ${st.teams.length}</p></div>`,
+        <div class="tm-kopf__punkte"><p class="mono">Punkte</p><span class="tm-kopf__zahl" data-tmzahl>${team.punkte?.gesamt || 0}</span><p class="mono tm-kopf__platz" data-tmplatz>Platz ${rang} von ${st.teams.length}</p></div>`,
         danach: (el) => {
+          this.punkteAnimieren(el, team.id, team.punkte?.gesamt || 0, rang);
           el.querySelector("[data-umbenennen]").addEventListener("click", () => this.umbenennen(team));
           el.querySelector("[data-flagge-bearbeiten]").addEventListener("click", () => this.flaggeMalen(team));
         } },
-      { id: "raum", klasse: "tm-raum", html: raum?.url
-        ? `<a class="tm-raum__link" href="${esc(raum.url)}" target="_blank" rel="noopener noreferrer"><span class="mono">Euer Teams-Raum</span><span class="tm-raum__name">${esc(raum.name)}</span><span class="tm-raum__pfeil" aria-hidden="true">↗</span></a>`
-        : `<div class="tm-raum__link tm-raum__link--leer"><span class="mono">Euer Teams-Raum</span><span class="tm-raum__name">${esc(raum?.name || "Raum")}</span><span class="mono">Link folgt von der Spielleitung</span></div>` },
+      { id: "raum", klasse: "tm-raum" + (st.raumRuf ? " tm-raum--ruf" : ""), html: (raum?.url
+        ? `<a class="tm-raum__link" href="${esc(raum.url)}" target="_blank" rel="noopener noreferrer"><span class="mono">Euer Teams-Raum · Gleis ${st.teams.indexOf(team) + 1}</span><span class="tm-raum__name">${esc(raum.name)}</span><span class="tm-raum__pfeil" aria-hidden="true">↗</span></a>`
+        : `<div class="tm-raum__link tm-raum__link--leer"><span class="mono">Euer Teams-Raum · Gleis ${st.teams.indexOf(team) + 1}</span><span class="tm-raum__name">${esc(raum?.name || "Raum")}</span><span class="mono">Link folgt von der Spielleitung</span></div>`)
+        + (st.hauptraum?.url ? `<a class="tm-raum__haupt ${st.hauptraumRuf ? "tm-raum__haupt--ruf" : ""}" href="${esc(st.hauptraum.url)}" target="_blank" rel="noopener noreferrer"><span class="mono">Alle zusammen</span><b>${esc(st.hauptraum.name || "Hauptraum")}</b><span aria-hidden="true">↗</span></a>` : "") },
       quiz ? this.bogen(st, quiz, team) : { id: "ruhe", klasse: "tm-ruhe", html: `<p class="mono">Antwortbogen</p><p class="bn-text">Gerade läuft keine Quizrunde. Sobald es losgeht, erscheint hier euer gemeinsamer Bogen.</p>` },
       { id: "leute", klasse: "tm-leute", html: `<p class="mono">Im Team · ${team.mitglieder.length}</p><ul>${team.mitglieder.map((pid) => {
         const p = this.app.person(pid);
@@ -92,6 +139,41 @@ export class Team {
       }).join("")}</ul>` },
       { id: "runden", klasse: "tm-runden", html: this.runden(st, team) },
     ]);
+  }
+
+  // Punkte zählen hoch, ein „+n“ steigt auf, ein Platzwechsel wird kurz gezeigt
+  punkteAnimieren(el, teamId, n, rang) {
+    const vorher = this.letzterStand;
+    this.letzterStand = { team: teamId, n, rang };
+    if (!vorher || vorher.team !== teamId || this.app.vorschau) return;
+    const zahl = el.querySelector("[data-tmzahl]");
+    const box = el.querySelector(".tm-kopf__punkte");
+    if (n !== vorher.n && zahl) {
+      const von = vorher.n, t0 = performance.now();
+      zahl.textContent = von;
+      const schritt = (t) => {
+        const a = Math.min(1, (t - t0) / 1200);
+        zahl.textContent = Math.round(von + (n - von) * (1 - (1 - a) ** 3));
+        if (a < 1) requestAnimationFrame(schritt);
+      };
+      requestAnimationFrame(schritt);
+      const plus = document.createElement("span");
+      plus.className = "tm-kopf__plus mono" + (n < von ? " tm-kopf__plus--minus" : "");
+      plus.textContent = (n > von ? "+" : "−") + Math.abs(n - von);
+      box.appendChild(plus);
+      setTimeout(() => plus.remove(), 2600);
+      box.classList.remove("tm-kopf__punkte--neu"); void box.offsetWidth; box.classList.add("tm-kopf__punkte--neu");
+      if (n > von) spiele("geschenk");
+    }
+    if (rang !== vorher.rang) {
+      const platz = el.querySelector("[data-tmplatz]");
+      const hoch = rang < vorher.rang;
+      const marke = document.createElement("span");
+      marke.className = "tm-kopf__wechsel mono " + (hoch ? "tm-kopf__wechsel--hoch" : "tm-kopf__wechsel--runter");
+      marke.textContent = hoch ? `▲ ${vorher.rang - rang} Platz${vorher.rang - rang > 1 ? "e" : ""} hoch` : `▼ ${rang - vorher.rang} runter`;
+      platz?.after(marke);
+      setTimeout(() => marke.remove(), 5000);
+    }
   }
 
   bogen(st, k, team) {
@@ -111,7 +193,7 @@ export class Team {
             <label for="f-${k.id}-${f.id}"><span class="bogen__nr mono">${zweistellig(i + 1)}</span><span class="bogen__text">${esc(f.text)}${f.punkte > 1 ? ` <em class="mono">${f.punkte} P</em>` : ""}</span></label>
             ${f.bild ? `<img class="bogen__bild" src="${esc(f.bild)}" alt="Bild zu Frage ${i + 1}" loading="lazy">` : ""}
             ${f.hinweis ? `<p class="bogen__tipp mono">${esc(f.hinweis)}</p>` : ""}
-            <input class="feld bogen__feld" id="f-${k.id}-${f.id}" data-feld="${k.id}:${f.id}" autocomplete="off" maxlength="160" ${zu ? "disabled" : ""} placeholder="${zu ? "–" : "Antwort"}">
+            <span class="bogen__eingabe"><input class="feld bogen__feld" id="f-${k.id}-${f.id}" data-feld="${k.id}:${f.id}" autocomplete="off" maxlength="160" ${zu ? "disabled" : ""} placeholder="${zu ? "–" : "Antwort"}"><span class="bogen__schloss mono" data-tipptwer aria-live="polite"></span></span>
             <span class="bogen__wer mono" data-wer="${k.id}:${f.id}"></span>
           </li>`).join("")}</ol>
         <p class="mono bogen__stand" data-bogenstand></p>`,
@@ -124,16 +206,22 @@ export class Team {
           if (wer && w?.v) wer.textContent = `zuletzt: ${w.p === this.app.ich ? "du" : this.app.person(w.p)?.name || "jemand"}`;
           const senden = () => {
             clearTimeout(this.sendeTimer.get(inp.dataset.feld));
+            if (this.gesperrt(inp.dataset.feld)) return;
             const v = inp.value.slice(0, 160);
+            if ((this.antworten[kid]?.[fid]?.v || "") === v) return;
             (this.antworten[kid] ||= {})[fid] = { v, p: this.app.ich };
             this.app.netz.sende({ t: "an", k: kid, f: fid, v });
             this.zaehle(el, kid);
           };
+          inp.addEventListener("focus", () => { if (!this.gesperrt(inp.dataset.feld) && !inp.disabled) this.melde(kid, fid); });
           inp.addEventListener("input", () => {
+            if (this.gesperrt(inp.dataset.feld)) return;
+            this.melde(kid, fid);
             clearTimeout(this.sendeTimer.get(inp.dataset.feld));
             this.sendeTimer.set(inp.dataset.feld, setTimeout(senden, 450));
           });
-          inp.addEventListener("blur", senden);
+          inp.addEventListener("blur", () => { senden(); if (!this.gesperrt(inp.dataset.feld) && !inp.disabled) this.melde(kid, fid, true); });
+          this.sperreZeigen(inp.dataset.feld);
           inp.addEventListener("keydown", (e) => {
             if (e.key === "Enter") { e.preventDefault(); senden(); const alle = [...el.querySelectorAll("[data-feld]")]; alle[alle.indexOf(inp) + 1]?.focus(); }
           });
@@ -209,6 +297,8 @@ export class Team {
   }
 
   tick() {
+    const jetzt = this.app.netz.jetzt();
+    for (const [key, sp] of this.sperren) if (sp.bis <= jetzt) { this.sperren.delete(key); this.sperreZeigen(key); }
     this.tm?.querySelectorAll("[data-ende]").forEach((el) => {
       const rest = Number(el.dataset.ende) - this.app.netz.jetzt();
       const t = dauerText(rest);

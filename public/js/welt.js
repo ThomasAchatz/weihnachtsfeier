@@ -1,10 +1,30 @@
 // Das Dorf: Pixelwelt mit allen Avataren. Laufen, Schubsen, Emotes, Minispiele.
 import {
-  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN,
+  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN, EISFLAECHE, aufEisflaeche,
 } from "./gemeinsam.js";
-import { avatarSprite, SPRITE, symbol, geschenk, zeichneFlagge, TINTE } from "./sprites.js";
+import { avatarSprite, sonderFigur, SPRITE, symbol, geschenk, zeichneFlagge, TINTE } from "./sprites.js";
 import { spiele } from "./ton.js";
-import { esc } from "./ui.js";
+import { esc, speicher } from "./ui.js";
+
+const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+const SPIELNAMEN = { geschenke: "Geschenkejagd", eis: "Eisscholle", schlitten: "Schlitten-Stopp" };
+const SPIELREGELN = {
+  geschenke: "Sammle so viele Geschenke wie möglich – auch auf dem See. Wer geschubst wird, verliert eins.",
+  eis: "Alle stehen auf dem zugefrorenen See. Er schmilzt. Wer ins Wasser fällt, ist raus.",
+  schlitten: "Läuft die Musik, lauft herum. Stoppt sie, fallen Schlitten vom Himmel – einer zu wenig. Wer keinen erwischt, ist raus. Schubsen erlaubt.",
+};
+
+// Schlitten (Seitenansicht, Blick nach rechts), 14 × 6
+const SCHLITTEN_PX = ["............t.", "tttttttttttt.t", "trrrrrrrrrrt.t", "tttttttttttt.t", ".t..t..t..t..t", "tttttttttttttt"];
+let schlittenBild = null;
+function schlitten() {
+  if (schlittenBild) return schlittenBild;
+  const c = leinwandFlaeche(14, 6);
+  const g = c.getContext("2d");
+  SCHLITTEN_PX.forEach((z, y) => { for (let x = 0; x < z.length; x++) if (z[x] !== ".") px(g, z[x] === "t" ? TINTE : ROT, x, y); });
+  px(g, "#F6B3A6", 2, 2, 5, 1);
+  return (schlittenBild = c);
+}
 
 const BODEN = "#ECE5D8";
 const WEG = "#E0D6C3";
@@ -46,6 +66,12 @@ function zeichneBoden() {
     px(g, "#F7F3EC", x, y, 6 + Math.floor(z() * 8), 1);
     px(g, "#DCD2C1", x + 2, y + 1, 4 + Math.floor(z() * 6), 1);
   }
+  // Vereiste Pfütze vor der dritten Hütte: hier rutscht man
+  const e = EISFLAECHE;
+  g.fillStyle = EIS_R; g.beginPath(); g.ellipse(e.x, e.y, e.rx + 1, e.ry + 1, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = EIS; g.beginPath(); g.ellipse(e.x, e.y, e.rx, e.ry, 0, 0, Math.PI * 2); g.fill();
+  for (let i = 0; i < 4; i++) px(g, "#E9F5FA", e.x - 17 + i * 9, e.y - 3 + (i % 2) * 3, 6, 1);
+  px(g, "#A9D3E6", e.x + 6, e.y + 1, 5, 1); px(g, "#A9D3E6", e.x + 10, e.y + 2, 4, 1);
   // Rand oben: Himmel/Horizont-Streifen
   px(g, "#E4DBCA", 0, 0, WELT.b, 3);
   return c;
@@ -272,6 +298,15 @@ export class Welt {
     this.eisRausGesendet = null;
     this.flug = null;
     this.zeit = 0;
+    this.meinSchlitten = null;
+    this.schlittenAngefragt = new Set();
+    this.schlittenSeit = new Map();
+    this.gelandet = new Set();
+    this.sitzende = new Map();
+    this.stossGemerkt = null;
+    this.schlittenFall = -9;
+    this.musikSeit = -9;
+    this.naehe = null;
   }
 
   // ── Aufbau im DOM ──
@@ -282,8 +317,26 @@ export class Welt {
         <canvas class="dorf__canvas" aria-label="Das Dorf: Pixelwelt mit allen Gästen"></canvas>
         <div class="dorf__hud">
           <div class="dorf__spiel" data-spiel hidden></div>
+          <div class="dorf__umfrage" data-umfrage hidden></div>
+          <div class="dorf__ansage" data-ansage hidden></div>
           <div class="dorf__countdown" data-countdown hidden></div>
           <button class="dorf__aktion knopf knopf--gelb" data-aktion hidden></button>
+        </div>
+        <div class="dorf__intro" data-intro hidden role="dialog" aria-modal="false" aria-labelledby="dorf-intro-titel">
+          <p class="mono">Willkommen im Dorf</p>
+          <h2 id="dorf-intro-titel">So bewegst du dich</h2>
+          ${TOUCH ? `<ul class="intro__liste">
+            <li><span class="intro__taste">Tippen</span><span>irgendwo hin – dein Avatar läuft los</span></li>
+            <li><span class="intro__taste intro__taste--rot">Schubsen</span><span>roter Knopf unten rechts</span></li>
+            <li><span class="intro__taste intro__taste--gelb">Gelb</span><span>erscheint oben, wenn du nah an etwas bist: Bühne, Leinwand, Glühwein, eure Hütte</span></li>
+          </ul>` : `<ul class="intro__liste">
+            <li><span class="intro__tasten"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>laufen – oder einfach irgendwo hinklicken</span></li>
+            <li><span class="intro__tasten"><kbd class="kbd--breit">Leertaste</kbd></span><span>schubsen</span></li>
+            <li><span class="intro__tasten"><kbd>E</kbd></span><span>benutzen: Bühne, Leinwand, Glühwein, eure Hütte</span></li>
+            <li><span class="intro__tasten"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd><kbd>4</kbd></span><span>Emotes: Herz, Stern, Haha, Prost</span></li>
+          </ul>`}
+          <p class="intro__klein">Gelbe Ecken zeigen, was du gerade benutzen kannst. Aussehen ändern: Reiter „Ich“.</p>
+          <button class="knopf knopf--rot" data-intro-zu>Los geht’s</button>
         </div>
         <div class="dorf__leiste">
           <div class="dorf__hilfe mono"><span><b>WASD</b>/Pfeile laufen</span><span><b>Leertaste</b> schubsen</span><span><b>E</b> benutzen</span><span><b>1–4</b> Emotes</span><span>oder: Klicken, um hinzulaufen</span></div>
@@ -291,6 +344,7 @@ export class Welt {
             ${EMOTES.map((e) => `<button class="dorf__emote" data-emote="${e.id}" title="${esc(e.name)} (Taste ${e.taste})"><canvas width="7" height="7" data-sym="${e.id}"></canvas></button>`).join("")}
             <button class="knopf knopf--rot dorf__dash" data-dash>Schubsen</button>
             <button class="knopf dorf__zoom" data-zoom title="Ansicht wechseln">Nah</button>
+            <button class="knopf dorf__frage" data-intro-auf title="Steuerung erklären" aria-label="Steuerung erklären">?</button>
           </div>
         </div>
       </div>`;
@@ -298,8 +352,24 @@ export class Welt {
     this.ctx = this.canvas.getContext("2d");
     this.hud = {
       spiel: root.querySelector("[data-spiel]"), countdown: root.querySelector("[data-countdown]"), aktion: root.querySelector("[data-aktion]"),
-      zoom: root.querySelector("[data-zoom]"),
+      zoom: root.querySelector("[data-zoom]"), umfrage: root.querySelector("[data-umfrage]"), ansage: root.querySelector("[data-ansage]"),
+      intro: root.querySelector("[data-intro]"),
     };
+    root.querySelector("[data-intro-auf]").addEventListener("click", () => this.introZeigen(true));
+    root.querySelector("[data-intro-zu]").addEventListener("click", () => this.introZeigen(false));
+    this.hud.umfrage.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-stimme]");
+      if (b) {
+        this.app.stimme(Number(b.dataset.stimme));
+        this.umfrageAktualisieren();
+        // nach der Stimme räumt sich die Karte nach kurzer Zeit weg (Ergebnis steht auf der Bühne)
+        clearTimeout(this.umfrageTimer);
+        const k = this.app.stand?.aktiv || "vorher";
+        this.umfrageTimer = setTimeout(() => { this.umfrageWeg = k; this.umfrageAktualisieren(); }, 4000);
+        return;
+      }
+      if (e.target.closest("[data-umfrage-zu]")) { this.umfrageWeg = this.app.stand?.aktiv || "vorher"; this.umfrageAktualisieren(); }
+    });
     for (const c of root.querySelectorAll("canvas[data-sym]")) { const g = c.getContext("2d"); g.drawImage(symbol(c.dataset.sym), 0, 0); }
     root.querySelectorAll("[data-emote]").forEach((b) => b.addEventListener("click", () => this.emote(b.dataset.emote)));
     root.querySelector("[data-dash]").addEventListener("click", () => this.starteDash());
@@ -316,12 +386,46 @@ export class Welt {
   zeigen(an) {
     this.sichtbar = an;
     if (an) {
+      if (!this.app.beamer && !this.app.vorschau && !speicher("wf-dorf-intro")) this.introZeigen(true);
+      this.umfrageAktualisieren();
       this.groesse();
       if (!this.laeuft) { this.laeuft = true; this.t0 = performance.now(); requestAnimationFrame((t) => this.schleife(t)); }
     } else {
       this.tasten.clear();
       this.ziel = null;
     }
+  }
+
+  introZeigen(an) {
+    const el = this.hud?.intro;
+    if (!el || el.hidden === !an) return;
+    el.hidden = !an;
+    if (an) { el.classList.remove("rein"); void el.offsetWidth; el.classList.add("rein"); el.querySelector("[data-intro-zu]")?.focus({ preventScroll: true }); }
+    else { speicher("wf-dorf-intro", "1"); this.canvas?.focus?.({ preventScroll: true }); }
+  }
+
+  // Kleine Umfrage-Karte im Dorf, solange „Ankommen“ läuft
+  umfrageAktualisieren() {
+    const el = this.hud?.umfrage;
+    if (!el) return;
+    const st = this.app.stand;
+    const k = st?.programm?.find((x) => x.id === st.aktiv);
+    const u = k?.art === "ankommen" ? k.umfrage : null;
+    const ms = st?.minispiel;
+    const zeigen = u && this.app.ich && !this.app.beamer && this.umfrageWeg !== st.aktiv && !(ms && ms.phase !== "ende");
+    if (!zeigen) { el.hidden = true; el.__key = ""; return; }
+    const meine = this.app.meineStimme;
+    const summe = u.stimmen.reduce((a, b) => a + b, 0);
+    const max = Math.max(1, ...u.stimmen);
+    const key = JSON.stringify([u.frage, u.optionen, u.stimmen, meine]);
+    el.hidden = false;
+    if (el.__key === key) return;
+    el.__key = key;
+    el.innerHTML = `<button class="dorf__umfrage-zu" data-umfrage-zu aria-label="Umfrage ausblenden" title="Ausblenden">×</button>
+      <p class="mono">Umfrage · ${summe} ${summe === 1 ? "Stimme" : "Stimmen"}</p>
+      <p class="dorf__umfrage-frage">${esc(u.frage)}</p>
+      <ul>${u.optionen.map((o, i) => `<li><button class="du-opt ${meine === i ? "du-opt--meins" : ""}" data-stimme="${i}"><span class="du-opt__text">${esc(o)}</span><b class="mono">${meine !== null && meine !== undefined ? u.stimmen[i] : ""}</b><i style="--w:${meine !== null && meine !== undefined ? (u.stimmen[i] / max) * 100 : 0}%"></i></button></li>`).join("")}</ul>
+      ${meine !== null && meine !== undefined ? `<p class="dorf__umfrage-danke">Danke! Das Ergebnis siehst du auf der Bühne.</p>` : ""}`;
   }
 
   istNah() {
@@ -342,7 +446,7 @@ export class Welt {
     if (nah) s = Math.max(Math.ceil(Math.min(W / 200, H / 130)), s + 1);
     this.skala = Math.max(1, s);
     this.nah = nah;
-    if (this.hud?.zoom) this.hud.zoom.textContent = nah ? "Ganzes Dorf" : "Nah";
+    if (this.hud?.zoom) this.hud.zoom.textContent = nah ? (box.width < 520 ? "Weit" : "Ganzes Dorf") : "Nah";
   }
 
   // ── Daten vom Server ──
@@ -396,6 +500,7 @@ export class Welt {
     if (!ziel) return;
     this.effekte.push({ art: "stoss", x: ziel.x, y: ziel.y - 6, t: 0 });
     if (m.an === this.app.ich) {
+      if (this.meinSchlitten) this.stossGemerkt = { x: m.vx, y: m.vy, t: performance.now() };
       const eis = this.aufEis(ziel.x, ziel.y);
       this.stoss.x += m.vx * (eis ? 1.6 : 1); this.stoss.y += m.vy * (eis ? 1.6 : 1);
       this.ziel = null;
@@ -435,6 +540,54 @@ export class Welt {
     if (pid === this.app.ich || this.sichtbar) spiele("platsch");
   }
 
+  // Schlitten-Stopp: jemand sitzt auf einem Schlitten (sl+) bzw. wurde runtergeschubst (sl-)
+  schlittenNachricht(m) {
+    const sl = this.app.stand?.minispiel?.sl;
+    const q = sl?.schlitten?.find((x) => x.id === m.id);
+    const ich = this.app.ich;
+    if (m.t === "sl+") {
+      if (q) { q.p = m.p; this.effekte.push({ art: "funke", x: q.x, y: q.y - 4, t: 0 }); }
+      if (m.p === ich) {
+        this.meinSchlitten = m.id;
+        spiele("stempel");
+        this.app.vibrieren?.(40);
+        if (q) { const f = this.ichF(); f.x = q.x; f.y = q.y; this.ziel = null; this.sendePosition(true); }
+      }
+    } else {
+      if (q && q.p === m.p) q.p = null;
+      if (m.p === ich) {
+        this.meinSchlitten = null;
+        const s = this.stossGemerkt;
+        if (s && performance.now() - s.t < 900) { this.stoss.x += s.x; this.stoss.y += s.y; }
+        this.stossGemerkt = null;
+      }
+    }
+  }
+
+  // Effekte vom Server, die nur das Dorf betreffen
+  fx(m) {
+    if (m.art === "schlittenMusik") { this.meinSchlitten = null; this.musikSeit = this.zeit; }
+    else if (m.art === "schlittenStopp") {
+      this.meinSchlitten = null;
+      this.schlittenFall = this.zeit;
+      this.wackeln = Math.max(this.wackeln, 0.18);
+      if (this.sichtbar) spiele("stifte");
+      this.app.vibrieren?.([60, 40, 60]);
+    } else if (m.art === "schlittenRaus") {
+      const o = this.figuren.get(m.p);
+      if (o) this.effekte.push({ art: "stoss", x: o.x, y: o.y - 6, t: 0 });
+      if (m.p === this.app.ich) { spiele("verloren"); this.app.meldung?.("Kein Schlitten erwischt – du bist raus. Schau den anderen zu!"); }
+    }
+  }
+
+  sitzPlatz() {
+    const sl = this.app.stand?.minispiel?.sl;
+    if (!this.meinSchlitten) return null;
+    const q = sl?.takt === "greifen" ? sl.schlitten.find((x) => x.id === this.meinSchlitten) : null;
+    if (!q || (q.p && q.p !== this.app.ich)) { this.meinSchlitten = null; return null; }
+    return q;
+  }
+
   // ── Eingabe ──
   taste(e, runter) {
     const ziel = e.target;
@@ -442,6 +595,7 @@ export class Welt {
     if (!this.sichtbar || document.querySelector("dialog[open]")) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const bewegung = ["w", "a", "s", "d", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+    if (runter && !this.hud.intro.hidden && (bewegung.includes(k) || k === "Escape")) this.introZeigen(false);
     if (bewegung.includes(k)) {
       e.preventDefault();
       if (runter) { this.tasten.add(k); this.ziel = null; } else this.tasten.delete(k);
@@ -454,6 +608,7 @@ export class Welt {
   }
 
   klick(e) {
+    if (!this.hud.intro.hidden) this.introZeigen(false);
     const r = this.canvas.getBoundingClientRect();
     const sx = (e.clientX - r.left) * this.dpr, sy = (e.clientY - r.top) * this.dpr;
     const w = this.bildschirmZuWelt(sx, sy);
@@ -482,6 +637,7 @@ export class Welt {
   }
 
   aufEis(x, y) {
+    if (aufEisflaeche(x, y)) return true;
     const ms = this.app.stand?.minispiel;
     if (ms && ms.art === "eis" && (ms.phase === "laeuft" || ms.phase === "countdown")) {
       const s = ms.phase === "laeuft" ? eisSchrumpf(ms.start, ms.ende, this.app.netz.jetzt()) : 1;
@@ -536,7 +692,7 @@ export class Welt {
   // ── Schleife ──
   schleife(t) {
     if (!this.sichtbar) { this.laeuft = false; return; }
-    const dt = Math.min(0.05, (t - this.t0) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (t - this.t0) / 1000));
     this.t0 = t;
     this.zeit += dt;
     this.update(dt);
@@ -560,6 +716,12 @@ export class Welt {
       f.hoehe = Math.sin(a * Math.PI) * 60;
       f.rechts = fl.nach.x >= fl.von.x;
       if (a >= 1) { f.y = fl.nach.y; f.hoehe = 0; this.flug = null; this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 }); spiele("schubs"); this.sendePosition(true); fl.fertig?.(); }
+    } else if (this.sitzPlatz()) {
+      // Auf dem Schlitten: festsitzen, bis jemand schubst
+      const q = this.sitzPlatz();
+      f.x = q.x; f.y = q.y; f.vx = 0; f.vy = 0; f.evx = f.evy = 0;
+      this.ziel = null; this.stoss.x = this.stoss.y = 0;
+      this.sendePosition(false);
     } else {
       // Eingabe
       let ix = 0, iy = 0;
@@ -648,6 +810,20 @@ export class Welt {
           }
         }
       }
+      // Schlitten-Stopp: freien Schlitten erwischen
+      const sl = ms && ms.art === "schlitten" && ms.phase === "laeuft" ? ms.sl : null;
+      if (sl?.takt === "greifen" && ms.teilnehmer.includes(ich) && !ms.raus.includes(ich) && !this.meinSchlitten) {
+        for (const q of sl.schlitten) {
+          if (q.p || this.schlittenAngefragt.has(q.id)) continue;
+          const t0 = this.schlittenSeit.get(q.id);
+          if (t0 === undefined || this.zeit - t0 < 0.4) continue;
+          if (Math.hypot(q.x - f.x, q.y - f.y) < 8) {
+            this.schlittenAngefragt.add(q.id);
+            this.app.netz.sende({ t: "sl", id: q.id, x: Math.round(f.x), y: Math.round(f.y) });
+            setTimeout(() => this.schlittenAngefragt.delete(q.id), 700);
+          }
+        }
+      }
       this.sendePosition(false);
     }
     // andere Figuren voraussagen
@@ -719,9 +895,27 @@ export class Welt {
       this.hud.countdown.textContent = "Los!"; this.hud.countdown.hidden = false;
     } else this.hud.countdown.hidden = true;
     // Aktion
-    const n = this.flug ? null : this.naeheZu();
-    const text = n ? `E · ${n.text}` : "";
+    const n = this.flug || this.sitzPlatz() ? null : this.naeheZu();
+    this.naehe = n;
+    const text = n ? `${TOUCH ? "" : "E · "}${n.text}` : "";
     if (this.hud.aktion.textContent !== text) { this.hud.aktion.textContent = text; this.hud.aktion.hidden = !n; }
+    // Ansage in der Mitte: „Macht euch bereit“, „Stopp!“, „Musik!“
+    let ansage = "";
+    if (ms && ms.phase === "bereit") {
+      ansage = `<p class="mono">Minispiel</p><b>${SPIELNAMEN[ms.art] || "Minispiel"}</b><span class="dorf__ansage-zeile">Macht euch bereit!</span><span class="dorf__ansage-regel">${SPIELREGELN[ms.art] || ""}</span><span class="mono dorf__ansage-klein">Gleich startet der Countdown.</span>`;
+    } else if (ms?.art === "schlitten" && ms.phase === "laeuft") {
+      const drin = ms.teilnehmer.includes(this.app.ich) && !ms.raus.includes(this.app.ich);
+      if (ms.sl?.takt === "greifen" && this.zeit - this.schlittenFall < 1.3) ansage = `<b class="dorf__ansage-stopp">Stopp!</b><span class="dorf__ansage-zeile">${drin ? "Schnell auf einen Schlitten!" : "Wer erwischt einen Schlitten?"}</span>`;
+      else if (ms.sl?.takt === "musik" && this.zeit - this.musikSeit < 1.2) ansage = `<b>Musik!</b><span class="dorf__ansage-zeile">Runde ${ms.sl.runde} – lauft los</span>`;
+    }
+    if (this.hud.ansage.__html !== ansage) {
+      const el = this.hud.ansage;
+      el.__html = ansage;
+      el.innerHTML = ansage;
+      el.hidden = !ansage;
+      el.className = `dorf__ansage${ms?.phase === "laeuft" ? " dorf__ansage--kurz" : ""}`;
+      if (ansage) { void el.offsetWidth; el.classList.add("rein"); }
+    }
   }
 
   // ── Zeichnen ──
@@ -788,7 +982,24 @@ export class Welt {
     liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; g.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
     for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => g.drawImage(tn.c, tn.x, tn.y) });
     this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => { g.drawImage(h.c, h.x, h.y); if (teams[i]) this.zeichneFahne(g, h, teams[i]); } }));
-    const imEis = (pid) => ms && ms.art === "eis" && ms.raus?.includes(pid);
+    // Schlitten
+    const sl = ms && ms.art === "schlitten" && ms.phase === "laeuft" ? ms.sl : null;
+    const sitzende = new Map();
+    if (sl?.takt === "greifen") {
+      sl.schlitten.forEach((q, i) => {
+        if (!this.schlittenSeit.has(q.id)) this.schlittenSeit.set(q.id, this.zeit + i * 0.05);
+        const fall = Math.max(0, Math.min(1, 1 - (this.zeit - this.schlittenSeit.get(q.id)) / 0.4));
+        if (fall === 0 && !this.gelandet.has(q.id)) { this.gelandet.add(q.id); this.effekte.push({ art: "staub", x: q.x, y: q.y, t: 0 }); }
+        if (q.p) sitzende.set(q.p, q);
+        liste.push({ y: q.y - 0.2, z: () => this.zeichneSchlitten(g, q, fall) });
+      });
+    } else if (this.schlittenSeit.size) { this.schlittenSeit.clear(); this.gelandet.clear(); }
+    this.sitzende = sitzende;
+    // Elch und Weihnachtsmann tanzen auf der Bühne, solange die Gäste ankommen
+    const akt = st?.programm?.find((x) => x.id === st.aktiv);
+    this.tanz = !this.app.vorschau && (!st?.aktiv || akt?.art === "ankommen");
+    if (this.tanz) liste.push({ y: K.buehne.basis + 0.5, z: () => this.zeichneTaenzer(g) });
+    const imEis = (pid) => ms && (ms.art === "eis" || ms.art === "schlitten") && ms.raus?.includes(pid);
     for (const o of this.figuren.values()) {
       const p = this.person(o.id);
       if (!p) continue;
@@ -796,6 +1007,7 @@ export class Welt {
     }
     liste.sort((a, b) => a.y - b.y);
     for (const e of liste) e.z();
+    this.zeichneNaehe(g);
     // Effekte
     for (const e of this.effekte) this.zeichneEffekt(g, e);
     // Schnee
@@ -871,11 +1083,11 @@ export class Welt {
   }
 
   zeichneFigur(g, o, p, nass) {
-    const x = Math.round(o.x + o.kx), y = Math.round(o.y + o.ky);
+    const sitz = this.sitzende.get(o.id);
+    const x = sitz ? Math.round(sitz.x) : Math.round(o.x + o.kx), y = sitz ? Math.round(sitz.y) - 2 : Math.round(o.y + o.ky);
     // Schatten
-    const hoehe = o.hoehe || 0;
-    px(g, this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8", x - 3, Math.round(o.y + (o.hoehe ? o.hoehe : 0) + o.ky), 7, 1);
-    const frame = o.schritt > 0 ? (Math.floor(o.schritt) % 4) : 0;
+    if (!sitz) px(g, this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8", x - 3, Math.round(o.y + (o.hoehe ? o.hoehe : 0) + o.ky), 7, 1);
+    const frame = !sitz && o.schritt > 0 ? (Math.floor(o.schritt) % 4) : 0;
     const blinzeln = Math.floor(this.zeit * 1.7 + o.id.charCodeAt(0)) % 9 === 0 && (this.zeit * 1.7) % 1 < 0.15;
     const sp = avatarSprite(p.farbe, p.extra, frame, o.rechts, blinzeln);
     const ax = x - Math.round(SPRITE.ox + 4.5), ay = y - (SPRITE.oy + 11);
@@ -891,6 +1103,57 @@ export class Welt {
         px(g, TINTE, ex, ey, 11, 10); px(g, "#FFFFFF", ex + 1, ey + 1, 9, 8); px(g, TINTE, x - 1, ey + 10, 2, 1);
         g.drawImage(symbol(o.emote.n), ex + 2, ey + 2);
       }
+    }
+  }
+
+  zeichneSchlitten(g, q, fall) {
+    const x = Math.round(q.x - 7), y = Math.round(q.y - 4 - fall * fall * 70);
+    px(g, "#D5CBB8", Math.round(q.x - 6 + fall * 3), Math.round(q.y + 2), Math.max(4, Math.round(13 - fall * 6)), 1);
+    // freie Schlitten blinken gelb, solange man sich einen schnappen kann
+    if (!q.p && fall === 0 && Math.floor(this.zeit * 5) % 2 === 0) { px(g, GELB, x - 1, y - 1, 16, 8); }
+    g.drawImage(schlitten(), x, y);
+  }
+
+  zeichneTaenzer(g) {
+    const o = ORTE.buehne;
+    const takt = 0.42, t = this.zeit;
+    const schlag = Math.floor(t / takt);
+    const fuss = o.y + 44;
+    for (const [art, x0, versatz] of [["elch", o.x + 21, 0], ["weihnachtsmann", o.x + o.b - 21, 2]]) {
+      const s = schlag + versatz;
+      const rechts = (Math.floor(s / 4) % 2 === 0) === (art === "elch");
+      const hop = s % 2 ? -2 : 0;
+      const x = x0 + Math.round(Math.sin(((t / takt) * Math.PI) / 2) * 2), y = fuss + hop;
+      g.drawImage(sonderFigur(art, ((s % 4) + 4) % 4, rechts), x - Math.round(SPRITE.ox + 4.5), y - (SPRITE.oy + 11));
+      const n = (t + versatz * 0.37) % 1.7;
+      if (n < 1.2) {
+        g.globalAlpha = Math.max(0, 1 - n / 1.2);
+        g.drawImage(symbol("note"), x + (rechts ? 3 : -7) + Math.round(Math.sin(n * 5) * 2), Math.round(y - 23 - n * 9));
+        g.globalAlpha = 1;
+      }
+    }
+  }
+
+  // Gelbe Ecken um das, was man gerade mit E benutzen kann
+  zeichneNaehe(g) {
+    const n = this.naehe;
+    if (!n || this.flug) return;
+    let r = null;
+    if (n.art === "leinwand") { const o = ORTE.leinwand; r = { x: o.x - 3, y: o.y - 3, b: o.b + 6, h: o.h + 12 }; }
+    else if (n.art === "buehne") { const o = ORTE.buehne; r = { x: o.x - 3, y: o.y - 3, b: o.b + 6, h: 52 }; }
+    else if (n.art === "stand") { const o = ORTE.stand; r = { x: o.x - 4, y: o.y - 14, b: o.b + 8, h: o.h + 17 }; }
+    else if (n.art === "schneemann") { const o = ORTE.schneemann; r = { x: o.x - 13, y: o.y - 26, b: 26, h: 32 }; }
+    else if (n.art === "huette") {
+      const i = (this.app.stand?.teams || []).findIndex((t) => t.id === n.team.id);
+      const h = ORTE.huetten[i];
+      if (h) r = { x: h.x - 5, y: h.y - 16, b: h.b + 10, h: h.h + 19 };
+    }
+    if (!r) return;
+    const a = Math.round((Math.sin(this.zeit * 4) + 1) * 0.75);
+    const x0 = r.x - a, y0 = r.y - a, x1 = r.x + r.b + a - 1, y1 = r.y + r.h + a - 1, l = 5;
+    const ecke = (x, y, dx, dy, f) => { px(g, f, dx > 0 ? x : x - l + 1, y, l, 1); px(g, f, x, dy > 0 ? y : y - l + 1, 1, l); };
+    for (const [f, o] of [[TINTE, 1], [GELB, 0]]) {
+      ecke(x0 + o, y0 + o, 1, 1, f); ecke(x1 + o, y0 + o, -1, 1, f); ecke(x0 + o, y1 + o, 1, -1, f); ecke(x1 + o, y1 + o, -1, -1, f);
     }
   }
 
@@ -936,7 +1199,7 @@ export class Welt {
     c.textBaseline = "middle";
     if (akt) {
       const t = akt.titel.length > 22 ? akt.titel.slice(0, 21) + "…" : akt.titel;
-      c.fillText(t, bx, by - fs * 0.3, sch.b * s - 8 * d);
+      c.fillText(t, bx, by - fs * 0.3, (sch.b - (this.tanz ? 36 : 0)) * s - 8 * d);
       c.font = `${Math.max(8 * d, fs * 0.55)}px Departure, monospace`;
       c.fillText(String(akt.nr).padStart(2, "0") + " / " + String(st.programm.length).padStart(2, "0"), bx, by + fs * 0.7);
     }

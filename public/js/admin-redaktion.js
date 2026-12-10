@@ -135,9 +135,12 @@ export class Redaktion {
 
   raeume(e) {
     const r = Array.from({ length: 6 }, (_, i) => e.raeume?.[i] || { name: `Raum ${i + 1}`, url: "" });
+    const h = e.hauptraum || { name: "Hauptraum", url: "" };
+    const teams = window.regie?.s?.teams || [];
     return `<section class="rd-karte" id="rd-raeume"><h2>Teams-Räume</h2>
-      <p class="rp__hilfe">Raum 1 gehört zum ersten Team, Raum 2 zum zweiten usw. Link in Teams: Besprechung öffnen → „Link zur Besprechung kopieren“. Er erscheint im Team-Bereich der Gäste, sobald die Teams sichtbar sind.</p>
-      <div class="rd-raeume">${r.map((x, i) => `<div class="rd-raum"><span class="mono">${i + 1}</span>${this.feld(`raeume.${i}.name`, "Name", { wert: x.name, max: 40 })}${this.feld(`raeume.${i}.url`, "Link (https://teams.microsoft.com/…)", { typ: "url", wert: x.url, breit: true })}</div>`).join("")}</div>
+      <p class="rp__hilfe">Link in Teams: Besprechung öffnen → „Link zur Besprechung kopieren“. Raum 1 gehört zum Team auf Gleis 1, Raum 2 zum Team auf Gleis 2 usw. Die Links erscheinen im Team-Bereich der Gäste, sobald die Teams sichtbar sind – und im großen Hinweis, wenn du in der Regie „Ab in die Teams-Räume“ drückst.</p>
+      <div class="rd-raum rd-raum--haupt"><span class="mono">★</span>${this.feld("hauptraum.name", "Hauptraum · Name", { wert: h.name, max: 40 })}${this.feld("hauptraum.url", "Link zum Hauptraum (alle zusammen)", { typ: "url", wert: h.url, breit: true })}</div>
+      <div class="rd-raeume">${r.map((x, i) => `<div class="rd-raum"><span class="mono" title="${teams[i] ? esc(teams[i].name) : ""}">Gleis ${i + 1}${teams[i] ? `<br><small>${esc(teams[i].name)}</small>` : ""}</span>${this.feld(`raeume.${i}.name`, "Name", { wert: x.name, max: 40 })}${this.feld(`raeume.${i}.url`, "Link (https://teams.microsoft.com/…)", { typ: "url", wert: x.url, breit: true })}</div>`).join("")}</div>
     </section>`;
   }
 
@@ -155,7 +158,8 @@ export class Redaktion {
     } else if (k.art === "quiz") {
       teil = `<label class="rd-feld"><span class="mono">Art der Runde</span><select class="feld feld--dunkel" data-pfad="${p}.typ" data-neu-zeichnen>${[["text", "Text-Fragen"], ["bild", "Bilderrunde"], ["musik", "Musikrunde"]].map(([w, t]) => `<option value="${w}" ${k.typ === w ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <div class="rd-liste">${(k.fragen || []).map((f, j) => this.quizfrage(p, k, f, j)).join("")}</div>
-        <button class="knopf knopf--klein knopf--gelb" data-rd="frageNeu" data-pfad="${p}">+ Frage</button>`;
+        <div class="reihe"><button class="knopf knopf--klein knopf--gelb" data-rd="frageNeu" data-pfad="${p}">+ Frage</button>
+        <button class="knopf knopf--klein knopf--dunkel" data-rd="fragenEinfuegen" data-pfad="${p}" title="Viele Fragen auf einmal aus einer Liste oder aus Excel">Fragen einfügen …</button></div>`;
     } else if (k.art === "spiel") {
       teil = this.feld(`${p}.links`, "Links (eine Zeile: Name | https://…)", { typ: "textarea", art: "links", rows: 3, platz: "City Guesser | https://virtualvacation.us/guess" });
     }
@@ -192,7 +196,7 @@ export class Redaktion {
     const fp = `${p}.fragen.${j}`;
     const n = k.fragen.length;
     const bild = k.typ === "bild" || f.bild;
-    const audio = k.typ === "musik" || f.audio;
+    const audio = k.typ === "musik" || f.audio || f.spotify;
     return `<div class="rd-eintrag">
       <div class="rd-eintrag__kopf"><span class="mono">Frage ${j + 1}</span><span class="rd-knoepfe">
         <button class="knopf knopf--mini knopf--dunkel" data-rd="hoch" data-pfad="${p}.fragen" data-i="${j}" ${j === 0 ? "disabled" : ""}>↑</button>
@@ -206,7 +210,15 @@ export class Redaktion {
         ${this.feld(`${fp}.hinweis`, "Hinweis (optional)", { max: 160 })}
       </div>
       ${bild ? this.medienFeld(`${fp}.bild`, "Bild", f.bild, "image/*") : ""}
-      ${audio ? this.medienFeld(`${fp}.audio`, "Audio", f.audio, "audio/*") : ""}
+      ${audio ? `<div class="rd-musik">
+        <p class="rp__hilfe"><b>Spotify:</b> Lied in Spotify öffnen → „Teilen“ → „Songlink kopieren“. Läuft bei allen gleichzeitig; ohne Spotify-Anmeldung spielt Spotify nur eine 30-Sekunden-Hörprobe. Titel und Cover sehen die Gäste erst bei der Auflösung. <b>MP3</b> (bis 10 MB) geht immer und dient als Ersatz.</p>
+        ${this.feld(`${fp}.spotify`, "Spotify-Link (https://open.spotify.com/track/…)", { breit: true, platz: "https://open.spotify.com/track/…" })}
+        ${this.medienFeld(`${fp}.audio`, "MP3", f.audio, "audio/*")}
+        <div class="rd-raster">
+          ${this.feld(`${fp}.audioStart`, "Start bei Sekunde", { typ: "number", art: "zahl" })}
+          ${this.feld(`${fp}.audioDauer`, "Länge in Sekunden (leer = bis Ende)", { typ: "number", art: "zahl" })}
+        </div>
+      </div>` : ""}
     </div>`;
   }
 
@@ -221,7 +233,7 @@ export class Redaktion {
 
   medienHtml() {
     if (!this.medien) return `<p class="rp__hilfe">Lädt …</p>`;
-    return `<p class="rp__hilfe">Bilder (PNG, JPG, WebP, GIF, SVG) und Audio (MP3, WAV, OGG, M4A), je höchstens 1,9 MB. Große Fotos werden beim Hochladen automatisch verkleinert. Musik am besten als kurzen MP3-Ausschnitt (15–25 Sekunden).</p>
+    return `<p class="rp__hilfe">Bilder (PNG, JPG, WebP, GIF, SVG, bis 4 MB) und Audio (MP3, WAV, OGG, M4A, bis 10 MB). Große Fotos werden beim Hochladen automatisch verkleinert. Bei langen Liedern in der Frage „Start bei Sekunde“ und „Länge“ eintragen.</p>
       <label class="knopf knopf--gelb">Dateien hochladen<input type="file" multiple accept="image/*,audio/*" data-rd-hoch="" hidden></label>
       <ul class="rd-medien">${this.medien.map((m) => `<li>
         ${m.typ.startsWith("image") ? `<img src="/medien/${esc(m.id)}" alt="" loading="lazy">` : `<audio src="/medien/${esc(m.id)}" controls preload="none"></audio>`}
@@ -299,6 +311,7 @@ export class Redaktion {
     }
     if (was === "storyNeu") { (hol(this.entwurf, pfad).stories ||= []).push(NEU_STORY()); this.markiere(); return this.render(); }
     if (was === "frageNeu") { (hol(this.entwurf, pfad).fragen ||= []).push(NEU_FRAGE()); this.markiere(); return this.render(); }
+    if (was === "fragenEinfuegen") return this.fragenEinfuegen(pfad);
     if (was === "kopieren") {
       const url = location.origin + b.dataset.url;
       try { await navigator.clipboard.writeText(b.dataset.url); meldung(`Kopiert: ${b.dataset.url}`); } catch { meldung(url); }
@@ -310,6 +323,51 @@ export class Redaktion {
       await fetch(`/api/admin/medien/${encodeURIComponent(b.dataset.id)}`, { method: "DELETE", headers: { "x-admin": this.pw() } });
       return this.ladeMedien();
     }
+  }
+
+  // Viele Fragen auf einmal: eine Frage pro Zeile, Lösung mit Tab (aus Excel) oder „|“ getrennt.
+  async fragenEinfuegen(pfad) {
+    const k = hol(this.entwurf, pfad);
+    if (!k) return;
+    const r = await frage({
+      titel: "Fragen einfügen",
+      text: "Eine Frage pro Zeile. Lösung dahinter, getrennt mit „|“ – oder zwei Spalten direkt aus Excel kopieren. Optional dahinter: weitere richtige Antworten (mit Komma) und Punkte.",
+      html: `<label class="dialog__feld"><span class="mono">Fragen</span><textarea class="feld rd-einfuegen" name="liste" rows="9" spellcheck="false" placeholder="Wie heißt die Hauptstadt von Frankreich? | Paris\nWie viele Beine hat eine Spinne? | 8 | acht\nWelcher Planet ist der größte? | Jupiter | | 2"></textarea></label>
+        <div class="reihe"><label class="haken"><input type="radio" name="wie" value="dazu" checked> an die Liste anhängen</label>
+        <label class="haken"><input type="radio" name="wie" value="ersetzen"> alle ${(k.fragen || []).length} Fragen ersetzen</label></div>`,
+      knoepfe: [{ text: "Abbrechen", wert: false, klasse: "knopf--leise" }, { text: "Einfügen", wert: true, klasse: "knopf--tinte" }],
+    });
+    if (!r.wert) return;
+    const { fragen, fehler } = Redaktion.fragenAusText(r.daten.liste || "");
+    if (!fragen.length) { meldung(fehler.length ? `Keine Frage erkannt. Zeile ${fehler.join(", ")}: Lösung fehlt (mit „|“ trennen).` : "Keine Frage erkannt."); return; }
+    const leer = (f) => !f.text?.trim() && !f.antwort?.trim() && !f.bild && !f.audio;
+    k.fragen = r.daten.wie === "ersetzen" ? fragen : [...(k.fragen || []).filter((f) => !leer(f)), ...fragen];
+    const zuviel = Math.max(0, k.fragen.length - 30);
+    if (zuviel) k.fragen = k.fragen.slice(0, 30);
+    this.markiere();
+    this.render();
+    meldung(`${fragen.length - zuviel} Fragen eingefügt${fehler.length ? ` · übersprungen (ohne Lösung): Zeile ${fehler.join(", ")}` : ""}${zuviel ? ` · ${zuviel} zu viel (höchstens 30 pro Runde – lege eine zweite Runde an)` : ""}. Zum Übernehmen „Speichern“ drücken.`, zuviel || fehler.length ? 8000 : undefined);
+  }
+
+  static fragenAusText(text) {
+    const fragen = [], fehler = [];
+    String(text).replace(/\r/g, "").split("\n").forEach((zeile, i) => {
+      const z = zeile.trim();
+      if (!z || z.startsWith("#")) return;
+      let teile = (z.includes("\t") ? z.split("\t") : z.split("|")).map((t) => t.trim());
+      teile[0] = teile[0].replace(/^\d{1,3}\s*[.)]\s+/, "");
+      // Kopfzeile aus Excel überspringen
+      if (i === 0 && /^frage$/i.test(teile[0]) && /^(antwort|lösung|loesung)$/i.test(teile[1] || "")) return;
+      if (!teile[0] || !teile[1]) { fehler.push(i + 1); return; }
+      const f = NEU_FRAGE();
+      f.text = teile[0].slice(0, 400);
+      f.antwort = teile[1].slice(0, 160);
+      if (teile[2]) f.alternativen = teile[2].split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10);
+      const pk = Number(String(teile[3] || "").replace(",", "."));
+      if (pk > 0 && pk <= 10) f.punkte = pk;
+      fragen.push(f);
+    });
+    return { fragen, fehler };
   }
 
   speichern() {
@@ -385,7 +443,8 @@ export class Redaktion {
     let typ = datei.type;
     if (/^image\/(png|jpeg|webp)$/.test(typ)) blob = await verkleinere(datei);
     typ = blob.type || typ;
-    if (blob.size > 1_900_000) throw new Error("zu groß (höchstens 1,9 MB). Bitte kürzen oder verkleinern.");
+    const max = /^audio\//.test(typ) ? 10 * 1024 * 1024 : 4 * 1024 * 1024;
+    if (blob.size > max) throw new Error(`zu groß (höchstens ${max / 1024 / 1024} MB). Bitte kürzen oder verkleinern.`);
     const r = await fetch(`/api/admin/medien?name=${encodeURIComponent(datei.name)}`, { method: "POST", headers: { "content-type": typ || "application/octet-stream", "x-admin": this.pw() }, body: blob });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.fehler || `Fehler ${r.status}`);
