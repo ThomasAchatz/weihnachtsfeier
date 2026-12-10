@@ -84,6 +84,12 @@ Quiz-Auflösung und Siegerehrung: `→` oder Leertaste weiter, `←` zurück.
    Name `ADMIN_PASSWORT`, Wert = langes Passwort der Spielleitung. Ohne dieses Geheimnis ist `/admin` gesperrt.
 3. Optional eine eigene Adresse unter Einstellungen › Domains und Routen.
 
+**Wenn ein Push auf `main` nicht ausgeliefert wird** (unter Bereitstellungen erscheint keine neue Version):
+Einstellungen › Builds prüfen. Steht dort „Dieses Projekt wurde von Ihrem Git-Konto getrennt“, hat die
+GitHub-App „Cloudflare Workers and Pages“ keinen Zugriff mehr auf dieses Repo. Über „Verwalten“ bei GitHub
+`weihnachtsfeier` wieder zu den freigegebenen Repositories hinzufügen. Verpasste Pushes holt Cloudflare
+nicht nach – erst der nächste Push auf `main` startet einen Build.
+
 ## Lokal ausprobieren
 
 ```bash
