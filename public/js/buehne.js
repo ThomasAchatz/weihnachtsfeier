@@ -53,6 +53,8 @@ function kurzName(name, max = 14) {
   return n.length > max ? n.slice(0, max) : n;
 }
 
+const ZOOM_MIN = 0.6;   // kleiner wird die Bühne nie – lieber scrollen
+
 export class Buehne {
   constructor(app) {
     this.app = app;
@@ -66,9 +68,47 @@ export class Buehne {
     root.innerHTML = `<div class="bn-uhr" data-bnuhr hidden><p class="mono" data-bnuhrtitel></p><b data-bnuhrzeit></b></div><div class="bn" data-bn></div>`;
     this.bn = root.querySelector("[data-bn]");
     this.uhr = root.querySelector("[data-bnuhr]");
+    // Bilder und Schriften ändern die Höhe erst nach dem Laden
+    this.bn.addEventListener("load", () => this.planePassend(), true);
+    addEventListener("resize", () => this.planePassend());
+    document.fonts?.ready?.then(() => this.planePassend());
   }
 
-  zeigen(an) { this.sichtbar = an; }
+  zeigen(an) {
+    this.sichtbar = an;
+    if (an) this.planePassend();
+  }
+
+  // Am Laptop soll jede Bühne ganz in den Bildschirm passen. Was nicht passt, wird stufenlos etwas kleiner
+  // (CSS zoom, der Text bricht dabei neu um). Am Handy (schmal) bleibt es beim Scrollen.
+  planePassend() {
+    if (this.passendPlan) return;
+    this.passendPlan = requestAnimationFrame(() => { this.passendPlan = 0; this.passend(); });
+  }
+
+  passend() {
+    const bn = this.bn, sc = bn?.closest(".ansichten");
+    if (!bn || !sc || !this.sichtbar || !sc.clientHeight) return;
+    const vorher = parseFloat(bn.style.zoom) || 1;
+    if (innerWidth < 900 || innerHeight < 420) {
+      if (vorher !== 1) { bn.style.zoom = ""; delete bn.dataset.zoom; }
+      bn.style.removeProperty("--bh");
+      return;
+    }
+    const platz = sc.clientHeight;
+    // Schriften und Abstände richten sich nach der sichtbaren Höhe (CSS: var(--bh)); die große Uhr geht davon ab
+    if (this.uhr && this.uhr.style.getPropertyValue("--bh") !== platz + "px") this.uhr.style.setProperty("--bh", platz + "px");
+    const bh = platz - (this.uhr && !this.uhr.hidden ? this.uhr.offsetHeight : 0);
+    if (bn.style.getPropertyValue("--bh") !== bh + "px") bn.style.setProperty("--bh", bh + "px");
+    bn.style.zoom = "";
+    let z = 1;
+    for (let i = 0; i < 6 && sc.scrollHeight > platz; i++) {
+      z = Math.max(ZOOM_MIN, Math.floor(z * (platz / sc.scrollHeight) * 1000) / 1000 - 0.004 * i);
+      bn.style.zoom = String(z);
+      if (z === ZOOM_MIN) break;
+    }
+    if (z === 1) delete bn.dataset.zoom; else bn.dataset.zoom = z.toFixed(3);
+  }
 
   aufraeumen() {
     for (const t of this.timers) clearTimeout(t);
@@ -124,12 +164,13 @@ export class Buehne {
     }
     rendern();
     this.neu = false;
+    this.planePassend();
     if (alt) {
       this.root.querySelector(".bn-alt")?.remove();
       this.root.appendChild(alt);
       this.bn.classList.add("bn--rein");
       alt.addEventListener("animationend", () => alt.remove(), { once: true });
-      this.spaeter(900, () => { alt.remove(); this.bn.classList.remove("bn--rein"); });
+      this.spaeter(900, () => { alt.remove(); this.bn.classList.remove("bn--rein"); this.planePassend(); });
     }
     this.uhrAktualisieren(st);
   }
@@ -140,7 +181,7 @@ export class Buehne {
     const t = st?.timer;
     const rest = t?.ende ? t.ende - this.app.netz.jetzt() : -1;
     const an = !!t?.ende && rest > -60000;
-    if (this.uhr.hidden === an) this.uhr.hidden = !an;
+    if (this.uhr.hidden === an) { this.uhr.hidden = !an; this.planePassend(); }
     if (!an) return;
     const titel = t.titel || "Countdown";
     const tEl = this.uhr.querySelector("[data-bnuhrtitel]");
@@ -152,8 +193,8 @@ export class Buehne {
     this.uhr.classList.toggle("um", rest <= 0);
   }
 
-  kopf(nr, titel, unter = "", gesamt = 0) {
-    return `<div class="bn-kopf">
+  kopf(nr, titel, unter = "", gesamt = 0, klein = false) {
+    return `<div class="bn-kopf${klein ? " bn-kopf--klein" : ""}">
       <span class="bn-kopf__nr" aria-hidden="true">${nr2(nr)}</span>
       <div class="bn-kopf__text">
         <p class="mono">${nr2(nr)} / ${nr2(gesamt)}${unter ? " · " + esc(unter) : ""}</p>
@@ -258,7 +299,9 @@ export class Buehne {
     const r = kt.runden.find((x) => x.id === kt.aktiv) || null;
     const team = (id) => st.teams?.find((t) => t.id === id) || null;
     const karte = (id) => kt.liste.find((c) => c.id === id) || null;
-    const bloecke = [{ id: "kopf", html: this.kopf(k.nr, k.titel, k.untertitel || "Mit euren eigenen Karten", st.programm.length) }];
+    // Laufende Runde: Foto links, Uhr und Bewertung rechts daneben, kleiner Kopf – alles auf einem Bildschirm
+    this.bn.classList.toggle("bn--runde", !!r);
+    const bloecke = [{ id: "kopf" + (r ? "-klein" : ""), html: this.kopf(k.nr, k.titel, k.untertitel || "Mit euren eigenen Karten", st.programm.length, !!r) }];
     if (!r) {
       const meine = kt.liste.filter((c) => c.p === this.app.ich).length;
       const leute = [...new Set(kt.liste.map((c) => c.p))].map((pid) => this.app.person(pid)).filter(Boolean);
@@ -294,9 +337,9 @@ export class Buehne {
         html: `<div class="bk-team" style="--team:${tf?.hex || "var(--rot)"};--team-text:${tf?.text || "#fff"}"><small class="mono">Es rät</small>${t ? flaggeHtml(t.flagge, "flagge--gross") : ""}<b>${esc(t?.name || "?")}</b></div>
           <div class="bk-uhr"><p class="mono">${esc(phaseText)}</p>
             ${ende ? `<b class="bk-uhr__zeit">${minSek((r.zeit || 0) + strafe)}</b>` : `<b class="bk-uhr__zeit" data-bslauf data-lauf="${r.lauf || 0}" data-start="${r.phase === "laeuft" ? r.start : ""}" data-limit="${kt.limit}">${minSek(kt.limit - (r.lauf || 0))}</b>`}
-            <p class="bk-uhr__unter mono">${ende ? (r.geloest ? `davon ${minSek(strafe)} Strafzeit` : esc(r.grund || "Lösung kommt vom Erzähler")) : "noch übrig · Strafzeit zählt extra"}</p>
+            <p class="bk-uhr__unter mono">${ende ? (r.geloest ? `${r.tipps || 0} ${r.tipps === 1 ? "Tipp" : "Tipps"} · davon ${minSek(strafe)} Strafzeit` : esc(r.grund || "Lösung kommt vom Erzähler")) : "noch übrig · Strafzeit zählt extra"}</p>
           </div>
-          <div class="bk-tipps"><p class="mono">Tipps</p><div class="bk-tipps__reihe">${Array.from({ length: Math.max(3, r.tipps || 0) }, (_, i) => `<span class="bk-tipp ${i < (r.tipps || 0) ? "is-an" : ""}">${i < (r.tipps || 0) ? "+" + Math.round(kt.strafe / 1000) + "s" : ""}</span>`).join("")}</div></div>
+          ${ende ? "" : `<div class="bk-tipps"><p class="mono">Tipps</p><div class="bk-tipps__reihe">${Array.from({ length: Math.max(3, r.tipps || 0) }, (_, i) => `<span class="bk-tipp ${i < (r.tipps || 0) ? "is-an" : ""}">${i < (r.tipps || 0) ? "+" + Math.round(kt.strafe / 1000) + "s" : ""}</span>`).join("")}</div></div>`}
           ${ende ? `<div class="bk-ergebnis bk-ergebnis--${r.geloest ? "ja" : "nein"}"><span class="stempel stempel--${r.geloest ? "ja" : "nein"} stempel--ruhig">${r.geloest ? "Gelöst" : "Nicht gelöst"}</span></div>` : ""}`,
       });
       if (r.phase === "bewertung") {
@@ -307,7 +350,7 @@ export class Buehne {
           id: "bewertung-" + r.id + ":" + meins + ":" + darf, klasse: "bk-bewertung",
           html: `<p class="mono">Bewertung · ${r.stimmen} ${r.stimmen === 1 ? "Stimme" : "Stimmen"}</p>
             <h3>Wie gut hat ${esc(t?.name || "das Team")} gerätselt?</h3>
-            ${darf ? daumenHtml(meins) : `<p class="bn-text">${ichTeam === r.team ? "Die anderen bewerten euch gerade. Daumen drücken!" : "Die Gäste bewerten gerade."}</p>`}`,
+            ${darf ? daumenHtml(meins, true) : `<p class="bn-text">${ichTeam === r.team ? "Die anderen bewerten euch gerade. Daumen drücken!" : "Die Gäste bewerten gerade."}</p>`}`,
           danach: (el) => el.querySelectorAll("[data-bw]").forEach((b) => b.addEventListener("click", () => this.app.bewerten?.(r.id, Number(b.dataset.bw)))),
         });
       }
@@ -317,7 +360,7 @@ export class Buehne {
       bloecke.push({
         id: "bisher-" + fertig.map((x) => x.id + x.geloest).join(","), klasse: "bk-bisher",
         html: `<p class="mono">Schon gespielt</p><ol>${fertig.map((x) => { const t = team(x.team); return `<li style="--team:${t ? teamFarbe(t).hex : "#888"}"><span class="qz-mini__punkt"></span><b>${esc(t?.name || "?")}</b><span class="mono">${x.geloest ? "gelöst" : "nicht gelöst"}</span></li>`; }).join("")}</ol>
-          <p class="bn-text bk-bisher__hinweis">Wer wie viele Punkte bekommt, deckt die Spielleitung am Ende mit Trommelwirbel auf.</p>`,
+          ${r ? "" : `<p class="bn-text bk-bisher__hinweis">Wer wie viele Punkte bekommt, deckt die Spielleitung am Ende mit Trommelwirbel auf.</p>`}`,
       });
     }
     setzeBloecke(this.bn, bloecke);
@@ -505,19 +548,23 @@ export class Buehne {
     const stufe = k.phase === "fertig" ? 2 : k.stufe;
     const teamName = (id) => teams.find((t) => t.id === id);
     const urteil = (n) => n === null || n === undefined ? "offen" : n > 0 ? "richtig" : "falsch";
+    const ergebnisse = (f.ergebnisse || []).filter((e) => teamName(e.team));
+    // Bild neben die Antwort, Teams zweispaltig: so passt die Auflösung auf einen Laptop-Bildschirm
+    this.bn.classList.add("bn--aufl");
+    this.bn.classList.toggle("bn--aufl-bild", !!f.bild);
     setzeBloecke(this.bn, [
-      { id: "kopf", html: this.kopf(k.nr, k.titel, "Auflösung", st.programm.length) },
-      { id: "schiene", klasse: "qz-schiene", tag: "nav", html: `<ol>${fragen.map((x, j) => `<li class="${j < i ? "fertig" : j === i ? "jetzt" : ""}"><span class="mono">${nr2(j + 1)}</span>${j < i && x.antwort ? `<span>${esc(x.antwort)}</span>` : ""}</li>`).join("")}</ol>` },
+      { id: "kopf", html: this.kopf(k.nr, k.titel, "Auflösung", st.programm.length, true) },
+      { id: "seite", klasse: "qz-seite", html: `<nav class="qz-schiene" aria-label="Fragen"><ol>${fragen.map((x, j) => `<li class="${j < i ? "fertig" : j === i ? "jetzt" : ""}"><span class="mono">${nr2(j + 1)}</span>${j < i && x.antwort ? `<span>${esc(x.antwort)}</span>` : ""}</li>`).join("")}</ol></nav>
+        <div class="qz-mini">${this.miniStand(teams)}</div>` },
       { id: `frage-${f.id}`, klasse: "qz-frage", html: `
         <p class="mono">Frage ${i + 1} von ${fragen.length} · ${f.punkte} ${f.punkte === 1 ? "Punkt" : "Punkte"}</p>
         <h2 class="qz-frage__text">${esc(f.text)}</h2>
-        ${f.bild ? `<img class="qz-frage__bild" src="${esc(f.bild)}" alt="">` : ""}
         ${f.audio ? `<p class="mono qz-frage__audio">Hörprobe · <button class="knopf knopf--leise" data-hoer="${esc(f.audio)}">noch mal anhören</button></p>` : ""}`,
         danach: (el) => el.querySelector("[data-hoer]")?.addEventListener("click", (e) => this.app.hoerprobe(e.currentTarget.dataset.hoer)) },
+      f.bild ? { id: `bild-${f.id}`, klasse: "qz-bild", tag: "figure", html: `<img class="qz-frage__bild" src="${esc(f.bild)}" alt="">` } : null,
       stufe >= 1 ? { id: `antwort-${f.id}`, klasse: "qz-antwort", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text"><mark>${esc(f.antwort || "")}</mark></p>${f.spotifyUri && !this.app.vorschau ? einbettenHtml(f.spotifyUri) : ""}` } : { id: "antwort-wartet", klasse: "qz-antwort qz-antwort--wartet", html: `<p class="mono">Richtig ist</p><p class="qz-antwort__text">…</p>` },
-      stufe >= 2 ? { id: `teams-${f.id}`, klasse: "qz-teams", html: `<ol>${(f.ergebnisse || []).map((e, j) => {
+      stufe >= 2 ? { id: `teams-${f.id}`, klasse: "qz-teams", html: `<ol style="--spalten:${ergebnisse.length > 4 ? 3 : ergebnisse.length > 1 ? 2 : 1}">${ergebnisse.map((e, j) => {
         const t = teamName(e.team);
-        if (!t) return "";
         const tf = teamFarbe(t);
         const u = urteil(e.n);
         return `<li class="qz-team qz-team--${u}" style="--team:${tf.hex};--team-text:${tf.text};--i:${j}">
@@ -526,7 +573,6 @@ export class Buehne {
           <span class="qz-team__urteil">${u === "richtig" ? `+${e.n}` : u === "falsch" ? "0" : "?"}</span>
         </li>`;
       }).join("")}</ol>` } : null,
-      { id: "mini", klasse: "qz-mini", html: this.miniStand(teams) },
     ].filter(Boolean));
   }
 
@@ -633,18 +679,19 @@ export class Buehne {
     });
     const fertig = zeilen.filter((z) => z.zustand === "fertig").length;
     const jetzt = zeilen.findIndex((z) => z.zustand === "jetzt");
+    const spalte = Math.ceil((zeilen.length + 1) / 2); // so viele Zeilen hat die linke Spalte (mit „Ausklang“)
     const html = `<div class="ab-kopf">
         <p class="mono">${esc(f.team || "")} · ${esc(datumText(f.datum))} · ${esc(f.beginn || "")}–${esc(f.ende || "")} Uhr</p>
         <h1 class="ab-titel">Der Abend.</h1>
         <p class="bn-text">${jetzt >= 0 ? `Gerade läuft <b>${esc(zeilen[jetzt].k.titel)}</b>.` : fertig ? `${fertig} von ${zeilen.length} Programmpunkten geschafft.` : "So ungefähr läuft’s – die Zeiten sind grob geplant."}</p>
       </div>
-      <ol class="ab-liste">${zeilen.map(({ k, von, zustand }, i) => `<li class="ab-punkt ab-punkt--${zustand}" style="--i:${i}">
+      <ol class="ab-liste" style="--zeilen:${spalte}">${zeilen.map(({ k, von, zustand }, i) => `<li class="ab-punkt ab-punkt--${zustand}${i === 0 || i === spalte ? " ab-punkt--anfang" : ""}" style="--i:${i}">
           <span class="ab-punkt__zeit mono">${uhr(von)}</span>
           <span class="ab-punkt__marke" aria-hidden="true">${zustand === "fertig" ? "✓" : zustand === "jetzt" ? "" : ""}</span>
           <span class="ab-punkt__text"><b>${esc(k.titel)}</b>${k.untertitel ? `<small>${esc(k.untertitel)}</small>` : ""}</span>
           <span class="ab-punkt__dauer mono">${zustand === "jetzt" ? "jetzt" : `${k.dauer} min`}</span>
         </li>`).join("")}
-        <li class="ab-punkt ab-punkt--ende"><span class="ab-punkt__zeit mono">${uhr(minute)}</span><span class="ab-punkt__marke" aria-hidden="true"></span><span class="ab-punkt__text"><b>Ausklang</b><small>offenes Ende im Dorf</small></span><span></span></li>
+        <li class="ab-punkt ab-punkt--ende${zeilen.length === spalte ? " ab-punkt--anfang" : ""}"><span class="ab-punkt__zeit mono">${uhr(minute)}</span><span class="ab-punkt__marke" aria-hidden="true"></span><span class="ab-punkt__text"><b>Ausklang</b><small>offenes Ende im Dorf</small></span><span></span></li>
       </ol>`;
     setzeBloecke(this.bn, [{ id: "ablauf-" + zeilen.map((z) => z.zustand[0] + z.k.dauer).join(""), klasse: "ab", html }]);
   }
@@ -662,6 +709,8 @@ export class Buehne {
     for (const e of wr) summe[e.team] = (summe[e.team] || 0) + e.n;
     for (const [id, n] of Object.entries(k.punkte || {})) summe[id] = (summe[id] || 0) + n;
     const tl = (t) => t ? `style="--team:${teamFarbe(t).hex};--team-text:${teamFarbe(t).text}"` : "";
+    // Punkte und bisherige Runden rechts daneben – so passt alles auf einen Bildschirm
+    this.bn.classList.toggle("bn--zwei", wr.length > 1 || !!(teams.length && Object.keys(summe).length));
     setzeBloecke(this.bn, [
       { id: "kopf", html: this.kopf(k.nr, k.titel, k.untertitel, st.programm.length) + `<p class="bn-text">${esc(k.text)}</p>` },
       {
@@ -768,6 +817,9 @@ export class Buehne {
 
   tick() {
     this.uhrAktualisieren(this.app.stand);
+    // falls etwas nachträglich gewachsen ist (z. B. Schrift geladen): wieder einpassen
+    const sc = this.sichtbar && innerWidth >= 900 ? this.bn?.closest(".ansichten") : null;
+    if (sc && sc.scrollHeight > sc.clientHeight + 1 && this.bn.dataset.zoom !== ZOOM_MIN.toFixed(3)) this.planePassend();
     this.bn?.querySelectorAll("[data-musikbalken]").forEach((el) => {
       const x = (this.app.netz.jetzt() - Number(el.dataset.start)) / (Number(el.dataset.dauer) * 1000);
       el.style.width = `${Math.max(0, Math.min(1, x)) * 100}%`;

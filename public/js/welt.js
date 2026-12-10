@@ -1109,9 +1109,16 @@ export class Welt {
   zeichneSchlitten(g, q, fall) {
     const x = Math.round(q.x - 7), y = Math.round(q.y - 4 - fall * fall * 70);
     px(g, "#D5CBB8", Math.round(q.x - 6 + fall * 3), Math.round(q.y + 2), Math.max(4, Math.round(13 - fall * 6)), 1);
-    // freie Schlitten blinken gelb, solange man sich einen schnappen kann
-    if (!q.p && fall === 0 && Math.floor(this.zeit * 5) % 2 === 0) { px(g, GELB, x - 1, y - 1, 16, 8); }
+    // freie Schlitten blinken gelb mit dunkler Kante, solange man sich einen schnappen kann
+    const frei = !q.p && fall === 0;
+    if (frei && Math.floor(this.zeit * 5) % 2 === 0) { px(g, TINTE, x - 2, y - 2, 18, 10); px(g, GELB, x - 1, y - 1, 16, 8); }
     g.drawImage(schlitten(), x, y);
+    if (frei) {
+      // kleiner roter Pfeil darüber, der leicht hüpft
+      const ax = x + 5, ay = y - 6 + Math.round(Math.sin(this.zeit * 9) * 1.5);
+      px(g, TINTE, ax - 1, ay - 1, 7, 2); px(g, TINTE, ax, ay + 1, 5, 1); px(g, TINTE, ax + 1, ay + 2, 3, 1); px(g, TINTE, ax + 2, ay + 3, 1, 1);
+      px(g, ROT, ax, ay, 5, 1); px(g, ROT, ax + 1, ay + 1, 3, 1); px(g, ROT, ax + 2, ay + 2, 1, 1);
+    }
   }
 
   zeichneTaenzer(g) {
