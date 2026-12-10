@@ -218,6 +218,11 @@ html[data-sicht="dorf"] .ansichten { overflow: hidden; }
 .bn-programm__punkt--fertig span:last-child { text-decoration: line-through; text-decoration-color: var(--rot); text-decoration-thickness: 2px; color: var(--tinte-2); }
 .bn-programm__punkt--offen span:last-child { background: var(--gelb); justify-self: start; padding: 0 4px; }
 .bn-da { border-top: var(--rand); padding-top: 18px; }
+/* Warten: Plakat und Programm nebeneinander, „Schon da“ darunter (sonst rutscht das Programm unter die Gäste) */
+@media (min-width: 761px) {
+  .bn--warten > .bn-plakat, .bn--warten > .bn-programm { grid-row: 1; }
+  .bn--warten > .bn-da { grid-row: 2; }
+}
 
 .wand__kopf { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 .wand__zahl { font: 800 40px/1 var(--display); font-variation-settings: "wdth" 75; }
