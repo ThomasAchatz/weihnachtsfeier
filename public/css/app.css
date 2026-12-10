@@ -427,7 +427,14 @@ html[data-sicht="dorf"] .ansichten { overflow: hidden; }
 @keyframes marker { from { background-size: 0% 62%; } }
 .qz-antwort--wartet .qz-antwort__text { color: var(--tinte-3); }
 .qz-teams { grid-column: 3 / span 7 !important; }
+.qz-teams { container: qzteams / inline-size; }
 .qz-teams ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px clamp(10px, 1.4vw, 18px); grid-template-columns: repeat(var(--spalten, 1), minmax(0, 1fr)); }
+/* wenig Platz je Spalte: Antwort unter den Teamnamen statt daneben (sonst bricht sie Buchstabe für Buchstabe um) */
+@container qzteams (max-width: 940px) {
+  .qz-team { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 4px; }
+  .qz-team__antwort { grid-column: 1 / -1; grid-row: 2; }
+  .qz-team__urteil { grid-row: 1; grid-column: 3; font-size: 24px; }
+}
 .qz-team {
   display: grid; grid-template-columns: auto minmax(90px, 180px) minmax(0, 1fr) auto; align-items: center; gap: 14px;
   padding: clamp(6px, calc(var(--bh) * .012), 10px) 12px; border: var(--rand); background: #FBF8F2; border-left: 10px solid var(--team);
