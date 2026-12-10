@@ -1,0 +1,984 @@
+// Das Dorf: Pixelwelt mit allen Avataren. Laufen, Schubsen, Emotes, Minispiele.
+import {
+  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN,
+} from "./gemeinsam.js";
+import { avatarSprite, SPRITE, symbol, geschenk, zeichneFlagge, TINTE } from "./sprites.js";
+import { spiele } from "./ton.js";
+import { esc } from "./ui.js";
+
+const BODEN = "#ECE5D8";
+const WEG = "#E0D6C3";
+const SCHNEE = "#FFFFFF";
+const HOLZ = "#8A5A3B";
+const HOLZ_D = "#5E3B25";
+const TANNE = "#0E5B47";
+const TANNE_H = "#00965E";
+const EIS = "#CFE7F2";
+const EIS_R = "#8CC3DD";
+const WASSER = "#2B5CB8";
+const ROT = "#E8432E";
+const GELB = "#F7C51E";
+
+
+function px(g, f, x, y, b = 1, h = 1) { g.fillStyle = f; g.fillRect(x, y, b, h); }
+function leinwandFlaeche(b, h) { const c = document.createElement("canvas"); c.width = b; c.height = h; return c; }
+
+// ── Kulissen (einmal gezeichnet) ───────────────────────────────
+function zeichneBoden() {
+  const c = leinwandFlaeche(WELT.b, WELT.h);
+  const g = c.getContext("2d");
+  px(g, BODEN, 0, 0, WELT.b, WELT.h);
+  // Wege (festgetretener Schnee)
+  g.strokeStyle = WEG; g.lineCap = "round"; g.lineJoin = "round";
+  const weg = (pkt, breite = 7) => { g.lineWidth = breite; g.beginPath(); g.moveTo(...pkt[0]); for (const p of pkt.slice(1)) g.lineTo(...p); g.stroke(); };
+  weg([[192, 200], [192, 140], [192, 62]]);
+  weg([[192, 140], [120, 132], [54, 78]]);
+  weg([[192, 140], [262, 128], [300, 98]]);
+  weg([[38, 202], [346, 202]], 9);
+  weg([[192, 140], [112, 128]], 5);
+  // Körnung
+  let s = 7;
+  const z = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 1400; i++) px(g, z() < 0.5 ? "#E6DED0" : "#F4EFE6", Math.floor(z() * WELT.b), Math.floor(z() * WELT.h));
+  // Schneewehen
+  for (let i = 0; i < 26; i++) {
+    const x = Math.floor(z() * WELT.b), y = 70 + Math.floor(z() * 140);
+    px(g, "#F7F3EC", x, y, 6 + Math.floor(z() * 8), 1);
+    px(g, "#DCD2C1", x + 2, y + 1, 4 + Math.floor(z() * 6), 1);
+  }
+  // Rand oben: Himmel/Horizont-Streifen
+  px(g, "#E4DBCA", 0, 0, WELT.b, 3);
+  return c;
+}
+
+function zeichneSee(g, schrumpf = 1, eisSpiel = false, t = 0) {
+  const s = ORTE.see;
+  g.save();
+  if (eisSpiel) {
+    g.fillStyle = WASSER;
+    g.beginPath(); g.ellipse(s.x, s.y, s.rx + 2, s.ry + 2, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#4B78CC";
+    for (let i = 0; i < 18; i++) {
+      const w = i * 0.7 + t * 0.6, r = 0.55 + ((i * 37) % 40) / 100;
+      px(g, "#4B78CC", Math.round(s.x + Math.cos(w) * s.rx * r), Math.round(s.y + Math.sin(w * 1.3) * s.ry * r), 3, 1);
+    }
+  } else {
+    g.fillStyle = EIS_R;
+    g.beginPath(); g.ellipse(s.x, s.y, s.rx + 1, s.ry + 1, 0, 0, Math.PI * 2); g.fill();
+  }
+  g.fillStyle = EIS;
+  g.beginPath(); g.ellipse(s.x, s.y, s.rx * schrumpf, s.ry * schrumpf, 0, 0, Math.PI * 2); g.fill();
+  // Glanzstreifen und Risse
+  g.beginPath(); g.ellipse(s.x, s.y, s.rx * schrumpf, s.ry * schrumpf, 0, 0, Math.PI * 2); g.clip();
+  for (let i = 0; i < 7; i++) px(g, "#E9F5FA", s.x - 40 + i * 13, s.y - 20 + (i % 3) * 9, 9, 1);
+  g.strokeStyle = "#A9D3E6"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(s.x - 20, s.y + 4); g.lineTo(s.x - 6, s.y + 10); g.lineTo(s.x + 8, s.y + 6); g.lineTo(s.x + 22, s.y + 16); g.stroke();
+  g.restore();
+}
+
+function kulisseBillboard() {
+  const o = ORTE.leinwand;
+  const c = leinwandFlaeche(o.b + 2, o.h + 6);
+  const g = c.getContext("2d");
+  px(g, HOLZ_D, 6, o.h - 2, 4, 9); px(g, HOLZ_D, o.b - 10, o.h - 2, 4, 9);
+  px(g, TINTE, 0, 0, o.b, o.h);
+  px(g, HOLZ, 1, 1, o.b - 2, o.h - 2);
+  px(g, "#A6714D", 1, 1, o.b - 2, 1);
+  px(g, TINTE, 3, 3, o.b - 6, o.h - 6);
+  // Schnee auf dem Rahmen
+  px(g, SCHNEE, 0, -0 , o.b, 1); px(g, SCHNEE, 2, 1, 20, 1); px(g, SCHNEE, 50, 1, 26, 1);
+  return { c, x: o.x, y: o.y, basis: o.y + o.h + 3 };
+}
+
+function kulisseBuehne() {
+  const o = ORTE.buehne;
+  const c = leinwandFlaeche(o.b, o.h);
+  const g = c.getContext("2d");
+  // Dach
+  px(g, TINTE, 0, 0, o.b, 8);
+  for (let x = 0; x < o.b; x += 8) { px(g, ROT, x + 1, 1, 6, 5); px(g, "#F6B3A6", x + 2, 2, 2, 1); }
+  px(g, SCHNEE, 0, 0, o.b, 1);
+  // Seitenwände mit Vorhang
+  px(g, TINTE, 0, 8, 10, 38); px(g, TINTE, o.b - 10, 8, 10, 38);
+  for (let y = 8; y < 44; y++) {
+    for (let x = 1; x < 9; x++) {
+      const falte = (x + Math.floor(y / 3)) % 3 === 0;
+      px(g, falte ? "#9E1F2A" : ROT, x, y); px(g, falte ? "#9E1F2A" : ROT, o.b - 10 + x, y);
+    }
+  }
+  // Bildschirm
+  px(g, TINTE, 10, 8, o.b - 20, 30);
+  // Boden
+  px(g, TINTE, 6, 38, o.b - 12, 10);
+  px(g, HOLZ, 7, 39, o.b - 14, 7);
+  for (let x = 8; x < o.b - 8; x += 6) px(g, HOLZ_D, x, 39, 1, 7);
+  px(g, "#A6714D", 7, 39, o.b - 14, 1);
+  // Lichterkette
+  for (let x = 4; x < o.b - 4; x += 5) px(g, [GELB, ROT, "#2B5CB8", "#00965E"][(x / 5) % 4 | 0], x, 8 + ((x / 5) % 2), 1, 1);
+  return { c, x: o.x, y: o.y, basis: o.y + 46, schirm: { x: o.x + 11, y: o.y + 9, b: o.b - 22, h: 28 } };
+}
+
+function kulisseStand() {
+  const o = ORTE.stand;
+  const c = leinwandFlaeche(o.b + 2, o.h + 10);
+  const g = c.getContext("2d");
+  const y0 = 6;
+  // Pfosten
+  px(g, TINTE, 2, y0 + 4, 2, 18); px(g, TINTE, o.b - 3, y0 + 4, 2, 18);
+  // Rückwand
+  px(g, TINTE, 3, y0 + 6, o.b - 4, 8); px(g, "#9E1F2A", 4, y0 + 7, o.b - 6, 6);
+  // Tassen
+  for (let i = 0; i < 4; i++) { px(g, "#F28C28", 7 + i * 6, y0 + 9, 3, 3); px(g, SCHNEE, 7 + i * 6, y0 + 9, 3, 1); }
+  // Markise gestreift
+  px(g, TINTE, 0, y0 - 1, o.b + 2, 8);
+  for (let x = 1; x < o.b + 1; x++) px(g, Math.floor(x / 4) % 2 ? ROT : SCHNEE, x, y0, 1, 5);
+  for (let x = 1; x < o.b + 1; x += 4) px(g, Math.floor(x / 4) % 2 ? ROT : SCHNEE, x, y0 + 5, 3, 1);
+  px(g, SCHNEE, 0, y0 - 2, o.b + 2, 1);
+  // Theke
+  px(g, TINTE, 1, y0 + 14, o.b, 9); px(g, HOLZ, 2, y0 + 15, o.b - 2, 7);
+  for (let x = 5; x < o.b; x += 5) px(g, HOLZ_D, x, y0 + 15, 1, 7);
+  px(g, SCHNEE, 1, y0 + 14, o.b, 1);
+  // Schild
+  px(g, TINTE, 10, y0 - 6, 14, 5); px(g, GELB, 11, y0 - 5, 12, 3);
+  return { c, x: o.x - 1, y: o.y - 6, basis: o.y + o.h };
+}
+
+function kulisseBaum() {
+  const o = ORTE.baum;
+  const c = leinwandFlaeche(60, 64);
+  const g = c.getContext("2d");
+  const mx = 30;
+  px(g, TINTE, mx - 4, 54, 8, 9); px(g, HOLZ, mx - 3, 55, 6, 7);
+  const lage = (yo, yu, bo, bu) => {
+    for (let y = yo; y <= yu; y++) {
+      const t = (y - yo) / (yu - yo);
+      const b = Math.round(bo + (bu - bo) * t);
+      px(g, TINTE, mx - b - 1, y, b * 2 + 2, 1);
+      px(g, TANNE, mx - b, y, b * 2, 1);
+      px(g, TANNE_H, mx - b, y, Math.max(1, Math.round(b * 0.6)), 1);
+    }
+    for (let x = -bu; x <= bu; x += 2) px(g, SCHNEE, mx + x, yu - (Math.abs(x) % 4 === 0 ? 1 : 0), 2, 1);
+    px(g, TINTE, mx - bu - 1, yu + 1, bu * 2 + 2, 1);
+  };
+  lage(8, 24, 2, 13);
+  lage(18, 38, 7, 19);
+  lage(30, 54, 11, 26);
+  // Stern
+  px(g, GELB, mx - 1, 0, 3, 7); px(g, GELB, mx - 3, 2, 7, 3); px(g, TINTE, mx, 3, 1, 1);
+  return { c, x: o.x - mx, y: o.y - 58, basis: o.y + 6, mx };
+}
+
+const BAUMLICHTER = [[0, 14], [-6, 22], [5, 20], [-10, 32], [9, 30], [0, 34], [-16, 46], [14, 44], [-4, 48], [6, 52], [-19, 52], [20, 52], [-8, 40], [12, 38]];
+
+function kulisseSchneemann() {
+  const o = ORTE.schneemann;
+  const c = leinwandFlaeche(20, 26);
+  const g = c.getContext("2d");
+  const kreis = (cx, cy, r) => {
+    g.fillStyle = TINTE; g.beginPath(); g.arc(cx, cy, r + 1, 0, Math.PI * 2); g.fill();
+    g.fillStyle = SCHNEE; g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#DCE7EC"; g.fillRect(cx + Math.round(r * 0.2), cy - 1, Math.max(1, Math.round(r * 0.6)), Math.max(1, Math.round(r * 0.8)));
+  };
+  kreis(10, 20, 5.5); kreis(10, 12, 4.2); kreis(10, 6, 3.2);
+  px(g, TINTE, 6, -0, 8, 2); px(g, TINTE, 7, 0, 6, 2);
+  px(g, TINTE, 5, 2, 10, 1);
+  px(g, TINTE, 8, 5); px(g, TINTE, 11, 5);
+  px(g, "#F28C28", 12, 7, 3, 1);
+  px(g, ROT, 6, 9, 9, 2); px(g, ROT, 12, 11, 2, 3);
+  px(g, TINTE, 10, 12); px(g, TINTE, 10, 15);
+  px(g, HOLZ_D, 1, 11, 4, 1); px(g, HOLZ_D, 15, 10, 4, 1);
+  return { c, x: o.x - 10, y: o.y - 22, basis: o.y + 3 };
+}
+
+function kulisseHuette(i, team) {
+  const o = ORTE.huetten[i];
+  const c = leinwandFlaeche(o.b + 4, o.h + 18);
+  const g = c.getContext("2d");
+  const dx = 2, dy = 14;
+  const aktiv = !!team;
+  const farbe = aktiv ? TEAMFARBEN[team.farbe % TEAMFARBEN.length] : null;
+  // Wand
+  px(g, TINTE, dx, dy + 10, o.b, 29);
+  px(g, aktiv ? HOLZ : "#A69A88", dx + 1, dy + 11, o.b - 2, 27);
+  for (let y = dy + 13; y < dy + 38; y += 4) px(g, aktiv ? HOLZ_D : "#8E8270", dx + 1, y, o.b - 2, 1);
+  // Dach
+  for (let k = 0; k < 14; k++) {
+    const y = dy + k - 4;
+    const einzug = Math.max(0, 13 - k);
+    px(g, TINTE, dx - 2 + einzug, y, o.b + 4 - einzug * 2, 1);
+    if (k > 0 && k < 13) px(g, aktiv ? farbe.hex : "#C8BCA8", dx - 1 + einzug, y, o.b + 2 - einzug * 2, 1);
+  }
+  px(g, SCHNEE, dx + 10, dy - 4, o.b - 20, 2);
+  px(g, SCHNEE, dx + 4, dy + 2, 8, 1); px(g, SCHNEE, dx + o.b - 14, dy + 4, 10, 1);
+  // Tür
+  px(g, TINTE, dx + 19, dy + 23, 10, 16);
+  px(g, aktiv ? farbe.hex : "#6E6455", dx + 20, dy + 24, 8, 15);
+  px(g, aktiv ? GELB : "#4B443C", dx + 26, dy + 31, 1, 1);
+  // Fenster
+  for (const fx of [dx + 6, dx + 34]) {
+    px(g, TINTE, fx, dy + 18, 9, 8);
+    px(g, aktiv ? "#FBE5A0" : "#4B443C", fx + 1, dy + 19, 7, 6);
+    if (aktiv) { px(g, GELB, fx + 1, dy + 19, 3, 3); }
+    px(g, TINTE, fx + 4, dy + 19, 1, 6); px(g, TINTE, fx + 1, dy + 21, 7, 1);
+    px(g, SCHNEE, fx, dy + 17, 9, 1);
+  }
+  // Fahnenstange
+  px(g, TINTE, dx + o.b - 10, dy - 14, 1, 18);
+  return { c, x: o.x - dx, y: o.y - dy, basis: o.y + o.h - 2, flagge: { x: o.x + o.b - 9, y: o.y - 14 } };
+}
+
+function kulisseTanne(x, y) {
+  const c = leinwandFlaeche(11, 14);
+  const g = c.getContext("2d");
+  const mx = 5;
+  px(g, HOLZ_D, mx - 1, 11, 2, 3);
+  const reihen = [[0, 0], [1, 1], [2, 1], [3, 2], [4, 2], [5, 3], [6, 3], [7, 4], [8, 4], [9, 5], [10, 5]];
+  for (const [y2, b] of reihen) { px(g, TINTE, mx - b - 1, y2, b * 2 + 3, 1); }
+  for (const [y2, b] of reihen) { px(g, TANNE, mx - b, y2, b * 2 + 1, 1); px(g, TANNE_H, mx - b, y2, Math.max(1, b), 1); }
+  px(g, SCHNEE, mx, 0); px(g, SCHNEE, mx - 2, 4, 2, 1); px(g, SCHNEE, mx + 2, 6, 2, 1); px(g, SCHNEE, mx - 4, 9, 2, 1); px(g, SCHNEE, mx + 3, 10, 2, 1);
+  return { c, x: x - mx, y: y - 13, basis: y };
+}
+
+// ── Die Welt ─────────────────────────────────────────────────────
+export class Welt {
+  constructor(app) {
+    this.app = app;
+    this.figuren = new Map();
+    this.geschenke = new Map();
+    this.spuren = [];
+    this.effekte = [];
+    this.flocken = Array.from({ length: 90 }, () => ({ x: Math.random() * WELT.b, y: Math.random() * WELT.h, v: 6 + Math.random() * 10, p: Math.random() * 6 }));
+    this.tasten = new Set();
+    this.ziel = null;
+    this.sichtbar = false;
+    this.zoomNah = null;
+    this.welt = leinwandFlaeche(WELT.b, WELT.h);
+    this.wg = this.welt.getContext("2d");
+    this.boden = zeichneBoden();
+    this.kulissen = {
+      billboard: kulisseBillboard(), buehne: kulisseBuehne(), stand: kulisseStand(), baum: kulisseBaum(), schneemann: kulisseSchneemann(),
+      tannen: TANNEN.map(([x, y]) => kulisseTanne(x, y)),
+    };
+    this.huetten = [];
+    this.huettenKey = "";
+    this.letzteSendung = 0;
+    this.letzteRichtung = "";
+    this.dash = { bis: 0, pause: 0, getroffen: new Set() };
+    this.stoss = { x: 0, y: 0 };
+    this.wackeln = 0;
+    this.blick = 1;
+    this.schneemannWackeln = 0;
+    this.dampf = 0;
+    this.eisRausGesendet = null;
+    this.flug = null;
+    this.zeit = 0;
+  }
+
+  // ── Aufbau im DOM ──
+  mount(root) {
+    this.root = root;
+    root.innerHTML = `
+      <div class="dorf">
+        <canvas class="dorf__canvas" aria-label="Das Dorf: Pixelwelt mit allen Gästen"></canvas>
+        <div class="dorf__hud">
+          <div class="dorf__spiel" data-spiel hidden></div>
+          <div class="dorf__countdown" data-countdown hidden></div>
+          <button class="dorf__aktion knopf knopf--gelb" data-aktion hidden></button>
+        </div>
+        <div class="dorf__leiste">
+          <div class="dorf__hilfe mono"><span><b>WASD</b>/Pfeile laufen</span><span><b>Leertaste</b> schubsen</span><span><b>E</b> benutzen</span><span><b>1–4</b> Emotes</span><span>oder: Klicken, um hinzulaufen</span></div>
+          <div class="dorf__knoepfe">
+            ${EMOTES.map((e) => `<button class="dorf__emote" data-emote="${e.id}" title="${esc(e.name)} (Taste ${e.taste})"><canvas width="7" height="7" data-sym="${e.id}"></canvas></button>`).join("")}
+            <button class="knopf knopf--rot dorf__dash" data-dash>Schubsen</button>
+            <button class="knopf dorf__zoom" data-zoom title="Ansicht wechseln">Nah</button>
+          </div>
+        </div>
+      </div>`;
+    this.canvas = root.querySelector("canvas");
+    this.ctx = this.canvas.getContext("2d");
+    this.hud = {
+      spiel: root.querySelector("[data-spiel]"), countdown: root.querySelector("[data-countdown]"), aktion: root.querySelector("[data-aktion]"),
+      zoom: root.querySelector("[data-zoom]"),
+    };
+    for (const c of root.querySelectorAll("canvas[data-sym]")) { const g = c.getContext("2d"); g.drawImage(symbol(c.dataset.sym), 0, 0); }
+    root.querySelectorAll("[data-emote]").forEach((b) => b.addEventListener("click", () => this.emote(b.dataset.emote)));
+    root.querySelector("[data-dash]").addEventListener("click", () => this.starteDash());
+    this.hud.zoom.addEventListener("click", () => { this.zoomNah = !this.istNah(); this.groesse(); });
+    this.hud.aktion.addEventListener("click", () => this.benutzen());
+    this.canvas.addEventListener("pointerdown", (e) => this.klick(e));
+    new ResizeObserver(() => this.groesse()).observe(this.canvas.parentElement);
+    addEventListener("keydown", (e) => this.taste(e, true));
+    addEventListener("keyup", (e) => this.taste(e, false));
+    addEventListener("blur", () => this.tasten.clear());
+    this.groesse();
+  }
+
+  zeigen(an) {
+    this.sichtbar = an;
+    if (an) {
+      this.groesse();
+      if (!this.laeuft) { this.laeuft = true; this.t0 = performance.now(); requestAnimationFrame((t) => this.schleife(t)); }
+    } else {
+      this.tasten.clear();
+      this.ziel = null;
+    }
+  }
+
+  istNah() {
+    if (this.zoomNah !== null) return this.zoomNah;
+    const r = this.canvas.parentElement.getBoundingClientRect();
+    return r.width < 760;
+  }
+
+  groesse() {
+    if (!this.canvas) return;
+    const box = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(3, devicePixelRatio || 1);
+    const W = Math.max(100, Math.floor(box.width * dpr)), H = Math.max(100, Math.floor(box.height * dpr));
+    this.canvas.width = W; this.canvas.height = H;
+    this.dpr = dpr;
+    const nah = this.istNah();
+    let s = Math.floor(Math.min(W / WELT.b, H / WELT.h));
+    if (nah) s = Math.max(Math.ceil(Math.min(W / 200, H / 130)), s + 1);
+    this.skala = Math.max(1, s);
+    this.nah = nah;
+    if (this.hud?.zoom) this.hud.zoom.textContent = nah ? "Ganzes Dorf" : "Nah";
+  }
+
+  // ── Daten vom Server ──
+  person(pid) { return this.app.person(pid); }
+
+  figur(pid) {
+    let f = this.figuren.get(pid);
+    if (!f) {
+      f = { id: pid, x: SPAWN.x, y: SPAWN.y, vx: 0, vy: 0, kx: 0, ky: 0, seit: 0, rechts: true, schritt: 0, emote: null, spurWeg: 0, alpha: 0, flug: null };
+      this.figuren.set(pid, f);
+    }
+    return f;
+  }
+
+  setzePositionen(l) {
+    const da = new Set();
+    for (const [pid, x, y, vx, vy] of l) {
+      const f = this.figur(pid);
+      if (pid === this.app.ich && this.ichGesetzt) { da.add(pid); continue; }
+      f.x = x; f.y = y; f.vx = vx; f.vy = vy; f.kx = f.ky = 0; f.seit = 0;
+      if (pid === this.app.ich) this.ichGesetzt = true;
+      da.add(pid);
+    }
+    for (const pid of [...this.figuren.keys()]) if (!da.has(pid) && pid !== this.app.ich) this.figuren.delete(pid);
+  }
+
+  bewegung(m) {
+    if (m.p === this.app.ich) return;
+    const f = this.figur(m.p);
+    const ex = f.x + f.kx, ey = f.y + f.ky;
+    if (Math.hypot(ex - m.x, ey - m.y) > 50) { f.kx = 0; f.ky = 0; } else { f.kx = ex - m.x; f.ky = ey - m.y; }
+    f.x = m.x; f.y = m.y; f.vx = m.vx; f.vy = m.vy; f.seit = 0;
+    if (m.vx) f.rechts = m.vx > 0;
+    if (m.d) this.effekte.push({ art: "staub", x: m.x, y: m.y, t: 0 });
+  }
+
+  weg(pid) { if (pid !== this.app.ich) this.figuren.delete(pid); }
+
+  teleport(l) {
+    for (const [pid, x, y] of l) {
+      const f = this.figur(pid);
+      f.x = x; f.y = y; f.vx = 0; f.vy = 0; f.kx = 0; f.ky = 0;
+      if (pid === this.app.ich) { this.stoss = { x: 0, y: 0 }; this.ziel = null; this.eisRausGesendet = null; this.sendePosition(true); }
+    }
+  }
+
+  schubs(m) {
+    const ziel = this.figuren.get(m.an);
+    const von = this.figuren.get(m.von);
+    if (von) this.effekte.push({ art: "staub", x: von.x, y: von.y, t: 0 });
+    if (!ziel) return;
+    this.effekte.push({ art: "stoss", x: ziel.x, y: ziel.y - 6, t: 0 });
+    if (m.an === this.app.ich) {
+      const eis = this.aufEis(ziel.x, ziel.y);
+      this.stoss.x += m.vx * (eis ? 1.6 : 1); this.stoss.y += m.vy * (eis ? 1.6 : 1);
+      this.ziel = null;
+      this.wackeln = 0.25;
+      spiele("schubs");
+      if (this.sichtbar) this.app.vibrieren?.(30);
+    } else {
+      // sichtbar wegschieben, die richtige Position kommt gleich vom anderen Gerät
+      for (let k = 10; k >= 0; k--) {
+        const nx = ziel.x + m.vx * 0.12 * (k / 10), ny = ziel.y + m.vy * 0.12 * (k / 10);
+        if (frei(nx, ny) || this.aufEis(nx, ny)) { ziel.kx += ziel.x - nx; ziel.ky += ziel.y - ny; ziel.x = nx; ziel.y = ny; break; }
+      }
+      ziel.vx = 0; ziel.vy = 0;
+      if (this.sichtbar && von && Math.hypot(von.x - this.ichF().x, von.y - this.ichF().y) < 120) spiele("schubs");
+    }
+  }
+
+  emoteZeigen(m) {
+    const f = this.figuren.get(m.p);
+    if (!f) return;
+    f.emote = { n: m.n, t: 0 };
+    if (m.n === "prost" && this.sichtbar) spiele("prost");
+  }
+
+  geschenkNeu(g) { this.geschenke.set(g.id, { ...g, t: 0 }); }
+  geschenkWeg(m) {
+    if (m.id) {
+      const g = this.geschenke.get(m.id);
+      if (g) this.effekte.push({ art: "funke", x: g.x, y: g.y, t: 0 });
+      this.geschenke.delete(m.id);
+    }
+    if (m.p === this.app.ich) { spiele(m.id ? "geschenk" : "verloren"); }
+  }
+  platsch(pid) {
+    const f = this.figuren.get(pid);
+    if (f) this.effekte.push({ art: "platsch", x: f.x, y: f.y, t: 0 });
+    if (pid === this.app.ich || this.sichtbar) spiele("platsch");
+  }
+
+  // ── Eingabe ──
+  taste(e, runter) {
+    const ziel = e.target;
+    if (ziel && (ziel.tagName === "INPUT" || ziel.tagName === "TEXTAREA" || ziel.isContentEditable || ziel.tagName === "SELECT")) return;
+    if (!this.sichtbar || document.querySelector("dialog[open]")) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const bewegung = ["w", "a", "s", "d", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+    if (bewegung.includes(k)) {
+      e.preventDefault();
+      if (runter) { this.tasten.add(k); this.ziel = null; } else this.tasten.delete(k);
+      return;
+    }
+    if (!runter || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (k === " ") { e.preventDefault(); this.starteDash(); }
+    else if (k === "e" || k === "Enter") { e.preventDefault(); this.benutzen(); }
+    else { const em = EMOTES.find((x) => x.taste === k); if (em) this.emote(em.id); }
+  }
+
+  klick(e) {
+    const r = this.canvas.getBoundingClientRect();
+    const sx = (e.clientX - r.left) * this.dpr, sy = (e.clientY - r.top) * this.dpr;
+    const w = this.bildschirmZuWelt(sx, sy);
+    this.ziel = { x: Math.max(6, Math.min(WELT.b - 6, w.x)), y: Math.max(14, Math.min(WELT.h - 4, w.y)) };
+    this.effekte.push({ art: "ziel", x: this.ziel.x, y: this.ziel.y, t: 0 });
+  }
+
+  emote(n) {
+    if (!this.app.netz.sende({ t: "e", n })) return;
+    spiele("emote");
+  }
+
+  ichF() { return this.figur(this.app.ich); }
+
+  starteDash() {
+    const jetzt = performance.now() / 1000;
+    if (jetzt < this.dash.pause || this.flug) return;
+    const f = this.ichF();
+    let dx = f.vx, dy = f.vy;
+    if (Math.hypot(dx, dy) < 1) { dx = this.blick; dy = 0; }
+    const d = Math.hypot(dx, dy) || 1;
+    this.dash = { bis: jetzt + TEMPO.dashZeit, pause: jetzt + TEMPO.dashPause, dx: dx / d, dy: dy / d, getroffen: new Set() };
+    spiele("dash");
+    this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 });
+    this.sendePosition(true, true);
+  }
+
+  aufEis(x, y) {
+    const ms = this.app.stand?.minispiel;
+    if (ms && ms.art === "eis" && (ms.phase === "laeuft" || ms.phase === "countdown")) {
+      const s = ms.phase === "laeuft" ? eisSchrumpf(ms.start, ms.ende, this.app.netz.jetzt()) : 1;
+      return aufSee(x, y, s);
+    }
+    return aufSee(x, y, 1);
+  }
+
+  naeheZu() {
+    const f = this.ichF();
+    const inZone = (z) => f.x >= z.x && f.x <= z.x + z.b && f.y >= z.y && f.y <= z.y + z.h;
+    if (inZone(ORTE.leinwand.zone)) return { art: "leinwand", text: "Leinwand: mitmalen" };
+    if (inZone(ORTE.buehne.zone)) return { art: "buehne", text: "Zur Bühne" };
+    if (inZone(ORTE.stand.zone)) return { art: "stand", text: "Glühwein: Prost!" };
+    if (Math.hypot(f.x - ORTE.schneemann.x, f.y - (ORTE.schneemann.y + 6)) < 16) return { art: "schneemann", text: "Schneemann anstupsen" };
+    const teams = this.app.stand?.teams || [];
+    for (let i = 0; i < teams.length && i < ORTE.huetten.length; i++) {
+      const tuer = ORTE.huetten[i].tuer;
+      if (Math.hypot(f.x - tuer.x, f.y - tuer.y - 2) < 14) {
+        const meins = teams[i].mitglieder.includes(this.app.ich);
+        return { art: "huette", team: teams[i], text: meins ? `Eure Hütte: ${teams[i].name}` : `Hütte ${teams[i].name}` };
+      }
+    }
+    return null;
+  }
+
+  benutzen() {
+    const n = this.naeheZu();
+    if (!n) return;
+    if (n.art === "leinwand") this.app.zeige("leinwand");
+    else if (n.art === "buehne") this.app.zeige("buehne");
+    else if (n.art === "stand") { this.emote("prost"); this.dampf = 1.2; }
+    else if (n.art === "schneemann") { this.schneemannWackeln = 1; spiele("schubs"); }
+    else if (n.art === "huette") {
+      if (n.team.mitglieder.includes(this.app.ich)) this.app.zeige("team");
+      else this.app.meldung?.(`Das ist die Hütte von ${n.team.name}.`);
+    }
+  }
+
+  // Avatar fliegt zur eigenen Hütte (nach der Auslosung)
+  fliegeZuHuette(fertig) {
+    const teams = this.app.stand?.teams || [];
+    const i = teams.findIndex((t) => t.mitglieder.includes(this.app.ich));
+    if (i < 0) { fertig?.(); return; }
+    const f = this.ichF();
+    const tuer = ORTE.huetten[i].tuer;
+    this.flug = { von: { x: f.x, y: f.y }, nach: { x: tuer.x, y: tuer.y + 8 }, t: 0, dauer: 1.8, fertig };
+    this.ziel = null;
+    spiele("wusch");
+  }
+
+  // ── Schleife ──
+  schleife(t) {
+    if (!this.sichtbar) { this.laeuft = false; return; }
+    const dt = Math.min(0.05, (t - this.t0) / 1000);
+    this.t0 = t;
+    this.zeit += dt;
+    this.update(dt);
+    this.zeichne();
+    requestAnimationFrame((t2) => this.schleife(t2));
+  }
+
+  update(dt) {
+    const ich = this.app.ich;
+    const f = this.ichF();
+    const jetzt = performance.now() / 1000;
+    const ms = this.app.stand?.minispiel;
+    // Flug
+    if (this.flug) {
+      const fl = this.flug;
+      fl.t += dt;
+      const a = Math.min(1, fl.t / fl.dauer);
+      const e = a < 0.5 ? 2 * a * a : 1 - (-2 * a + 2) ** 2 / 2;
+      f.x = fl.von.x + (fl.nach.x - fl.von.x) * e;
+      f.y = fl.von.y + (fl.nach.y - fl.von.y) * e - Math.sin(a * Math.PI) * 60;
+      f.hoehe = Math.sin(a * Math.PI) * 60;
+      f.rechts = fl.nach.x >= fl.von.x;
+      if (a >= 1) { f.y = fl.nach.y; f.hoehe = 0; this.flug = null; this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 }); spiele("schubs"); this.sendePosition(true); fl.fertig?.(); }
+    } else {
+      // Eingabe
+      let ix = 0, iy = 0;
+      const k = this.tasten;
+      if (k.has("a") || k.has("ArrowLeft")) ix -= 1;
+      if (k.has("d") || k.has("ArrowRight")) ix += 1;
+      if (k.has("w") || k.has("ArrowUp")) iy -= 1;
+      if (k.has("s") || k.has("ArrowDown")) iy += 1;
+      if (!ix && !iy && this.ziel) {
+        const dx = this.ziel.x - f.x, dy = this.ziel.y - f.y, d = Math.hypot(dx, dy);
+        if (d < 2) this.ziel = null; else { ix = dx / d; iy = dy / d; }
+      }
+      const il = Math.hypot(ix, iy);
+      if (il > 0) { ix /= il; iy /= il; }
+      if (ix) this.blick = ix > 0 ? 1 : -1;
+      const eis = this.aufEis(f.x, f.y);
+      const eisSpiel = ms && ms.art === "eis" && ms.phase === "laeuft";
+      let vx, vy;
+      if (jetzt < this.dash.bis) {
+        vx = this.dash.dx * TEMPO.dash; vy = this.dash.dy * TEMPO.dash;
+      } else if (eis) {
+        f.evx = (f.evx || 0) + ix * TEMPO.eisBeschl * dt;
+        f.evy = (f.evy || 0) + iy * TEMPO.eisBeschl * dt;
+        const d = Math.exp(-TEMPO.eisDaempf * dt);
+        f.evx *= d; f.evy *= d;
+        const v = Math.hypot(f.evx, f.evy);
+        if (v > TEMPO.eisMax) { f.evx *= TEMPO.eisMax / v; f.evy *= TEMPO.eisMax / v; }
+        vx = f.evx; vy = f.evy;
+      } else {
+        vx = ix * TEMPO.laufen; vy = iy * TEMPO.laufen;
+        f.evx = vx * 0.6; f.evy = vy * 0.6;
+      }
+      // Stoß abklingen
+      const abkling = Math.exp(-(eis ? 1.3 : 8) * dt);
+      vx += this.stoss.x; vy += this.stoss.y;
+      this.stoss.x *= abkling; this.stoss.y *= abkling;
+      if (Math.hypot(this.stoss.x, this.stoss.y) < 4) this.stoss.x = this.stoss.y = 0;
+      // Bewegen mit Kollision
+      const nx = f.x + vx * dt, ny = f.y + vy * dt;
+      const geht = (x, y) => frei(x, y) || (eisSpiel && x > 6 && x < WELT.b - 6 && y > 14 && y < WELT.h - 4 && aufSee(x, y, 1.15));
+      let bewegt = false;
+      if (geht(nx, ny)) { f.x = nx; f.y = ny; bewegt = true; }
+      else if (geht(nx, f.y)) { f.x = nx; bewegt = true; vy = 0; }
+      else if (geht(f.x, ny)) { f.y = ny; bewegt = true; vx = 0; }
+      else { vx = vy = 0; this.stoss.x = this.stoss.y = 0; if (eis) { f.evx = f.evy = 0; } this.ziel = null; }
+      f.vx = bewegt ? vx : 0; f.vy = bewegt ? vy : 0;
+      if (Math.abs(f.vx) > 3) f.rechts = f.vx > 0;
+      // Dash trifft andere
+      if (jetzt < this.dash.bis) {
+        for (const [pid, o] of this.figuren) {
+          if (pid === ich || this.dash.getroffen.has(pid)) continue;
+          if (Math.hypot(o.x - f.x, o.y - f.y) < 10) {
+            this.dash.getroffen.add(pid);
+            const sv = { x: this.dash.dx * 260, y: this.dash.dy * 260 };
+            this.app.netz.sende({ t: "s", an: pid, vx: Math.round(sv.x), vy: Math.round(sv.y) });
+            this.dash.bis = jetzt;
+            this.wackeln = 0.15;
+          }
+        }
+      }
+      // Eisscholle: runtergefallen?
+      if (eisSpiel && ms.teilnehmer.includes(ich) && !ms.raus.includes(ich) && this.eisRausGesendet !== ms.id) {
+        const s = eisSchrumpf(ms.start, ms.ende, this.app.netz.jetzt());
+        if (!aufSee(f.x, f.y, s)) {
+          this.eisRausGesendet = ms.id;
+          this.app.netz.sende({ t: "raus" });
+          this.effekte.push({ art: "platsch", x: f.x, y: f.y, t: 0 });
+          // ans Ufer
+          const s0 = ORTE.see;
+          const w = Math.atan2(f.y - s0.y, f.x - s0.x);
+          for (let r = 1.15; r < 1.8; r += 0.05) {
+            const x = s0.x + Math.cos(w) * s0.rx * r, y = s0.y + Math.sin(w) * s0.ry * r;
+            if (frei(x, y)) { f.x = x; f.y = y; break; }
+          }
+          this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0;
+          this.sendePosition(true);
+        }
+      }
+      // Geschenke einsammeln
+      if (ms && ms.art === "geschenke" && ms.phase === "laeuft") {
+        for (const g of this.geschenke.values()) {
+          if (!g.angefragt && Math.hypot(g.x - f.x, g.y + 3 - f.y) < 8) {
+            g.angefragt = true;
+            this.app.netz.sende({ t: "g", id: g.id, x: Math.round(f.x), y: Math.round(f.y) });
+            setTimeout(() => { g.angefragt = false; }, 900);
+          }
+        }
+      }
+      this.sendePosition(false);
+    }
+    // andere Figuren voraussagen
+    for (const [pid, o] of this.figuren) {
+      if (pid === ich) continue;
+      o.seit += dt;
+      if ((o.vx || o.vy) && o.seit < 2.5) {
+        const nx = o.x + o.vx * dt, ny = o.y + o.vy * dt;
+        if (frei(nx, ny) || aufSee(nx, ny, 1.15)) { o.x = nx; o.y = ny; }
+        if (Math.abs(o.vx) > 3) o.rechts = o.vx > 0;
+      }
+      const k = Math.exp(-10 * dt);
+      o.kx *= k; o.ky *= k;
+    }
+    // Animation, Spuren
+    for (const o of this.figuren.values()) {
+      const bewegt = Math.hypot(o.vx, o.vy) > 3 && (o.id === ich || o.seit < 2.5);
+      o.schritt = bewegt ? o.schritt + dt * 9 : 0;
+      if (bewegt) {
+        o.spurWeg += Math.hypot(o.vx, o.vy) * dt;
+        if (o.spurWeg > 5 && !this.aufEis(o.x, o.y)) {
+          o.spurWeg = 0;
+          this.spuren.push({ x: Math.round(o.x + (o.links ? -1 : 1)), y: Math.round(o.y), t: this.zeit });
+          o.links = !o.links;
+          if (this.spuren.length > 500) this.spuren.splice(0, 100);
+        }
+      }
+      if (o.emote) { o.emote.t += dt; if (o.emote.t > 2.2) o.emote = null; }
+      o.alpha = Math.min(1, (o.alpha || 0) + dt * 3);
+    }
+    for (const e of this.effekte) e.t += dt;
+    this.effekte = this.effekte.filter((e) => e.t < 1.2);
+    for (const fl of this.flocken) {
+      fl.y += fl.v * dt; fl.x += Math.sin(this.zeit * 0.8 + fl.p) * 4 * dt;
+      if (fl.y > WELT.h) { fl.y = -2; fl.x = Math.random() * WELT.b; }
+    }
+    if (this.wackeln > 0) this.wackeln -= dt;
+    if (this.schneemannWackeln > 0) this.schneemannWackeln -= dt;
+    if (this.dampf > 0) this.dampf -= dt;
+    this.hudAktualisieren();
+  }
+
+  sendePosition(sofort, dash = false) {
+    const f = this.ichF();
+    const jetzt = performance.now();
+    const richtung = `${Math.sign(Math.round(f.vx / 8))},${Math.sign(Math.round(f.vy / 8))}`;
+    const bewegt = Math.hypot(f.vx, f.vy) > 3;
+    const faellig = sofort || richtung !== this.letzteRichtung || (bewegt && jetzt - this.letzteSendung > 1500);
+    if (!faellig || (!sofort && jetzt - this.letzteSendung < 110)) return;
+    this.letzteRichtung = richtung;
+    this.letzteSendung = jetzt;
+    this.app.netz.sende({ t: "m", x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10, vx: Math.round(f.vx), vy: Math.round(f.vy), d: dash ? 1 : undefined });
+  }
+
+  hudAktualisieren() {
+    const ms = this.app.stand?.minispiel;
+    const jetzt = this.app.netz.jetzt();
+    // Countdown
+    if (ms && ms.phase === "countdown") {
+      const s = Math.ceil((ms.start - jetzt) / 1000);
+      const text = s > 0 ? String(s) : "Los!";
+      if (this.hud.countdown.textContent !== text) {
+        this.hud.countdown.textContent = text;
+        this.hud.countdown.classList.remove("puls"); void this.hud.countdown.offsetWidth; this.hud.countdown.classList.add("puls");
+        if (this.sichtbar) spiele(s > 0 ? "piep" : "los");
+      }
+      this.hud.countdown.hidden = false;
+    } else if (ms && ms.phase === "laeuft" && jetzt - ms.start < 900) {
+      this.hud.countdown.textContent = "Los!"; this.hud.countdown.hidden = false;
+    } else this.hud.countdown.hidden = true;
+    // Aktion
+    const n = this.flug ? null : this.naeheZu();
+    const text = n ? `E · ${n.text}` : "";
+    if (this.hud.aktion.textContent !== text) { this.hud.aktion.textContent = text; this.hud.aktion.hidden = !n; }
+  }
+
+  // ── Zeichnen ──
+  kamera() {
+    const W = this.canvas.width, H = this.canvas.height, s = this.skala;
+    const sichtB = W / s, sichtH = H / s;
+    let cx, cy;
+    if (sichtB >= WELT.b && sichtH >= WELT.h) {
+      cx = -(sichtB - WELT.b) / 2; cy = -(sichtH - WELT.h) / 2;
+    } else {
+      const f = this.ichF();
+      cx = f.x - sichtB / 2; cy = f.y - (f.hoehe || 0) - sichtH / 2;
+      cx = sichtB >= WELT.b ? -(sichtB - WELT.b) / 2 : Math.max(0, Math.min(WELT.b - sichtB, cx));
+      cy = sichtH >= WELT.h ? -(sichtH - WELT.h) / 2 : Math.max(0, Math.min(WELT.h - sichtH, cy));
+    }
+    if (this.wackeln > 0) { cx += (Math.random() - 0.5) * 3; cy += (Math.random() - 0.5) * 2; }
+    return { x: cx, y: cy, s };
+  }
+
+  bildschirmZuWelt(sx, sy) {
+    const k = this.kamera();
+    return { x: k.x + sx / k.s, y: k.y + sy / k.s };
+  }
+
+  zeichne() {
+    const g = this.wg;
+    const st = this.app.stand;
+    const ms = st?.minispiel;
+    const jetzt = this.app.netz.jetzt();
+    g.drawImage(this.boden, 0, 0);
+    // See
+    const eisSpiel = ms && ms.art === "eis" && ms.phase !== "ende";
+    const schrumpf = eisSpiel && ms.phase === "laeuft" ? eisSchrumpf(ms.start, ms.ende, jetzt) : 1;
+    zeichneSee(g, schrumpf, eisSpiel && ms.phase === "laeuft", this.zeit);
+    // Spuren
+    for (const sp of this.spuren) {
+      const alter = this.zeit - sp.t;
+      if (alter > 14) continue;
+      g.globalAlpha = Math.max(0, 1 - alter / 14) * 0.9;
+      px(g, "#CFC4B0", sp.x, sp.y, 1, 1);
+    }
+    g.globalAlpha = 1;
+    // Geschenke
+    for (const gs of this.geschenke.values()) {
+      gs.t = (gs.t || 0) + 0.016;
+      const hops = Math.abs(Math.sin(this.zeit * 4 + gs.x)) > 0.92 ? -1 : 0;
+      px(g, "#D5CBB8", gs.x - 3, gs.y + 3, 7, 1);
+      g.drawImage(geschenk(gs.f), gs.x - 3, gs.y - 4 + hops);
+    }
+    // Huetten aktualisieren
+    const teams = st?.teams || [];
+    const key = teams.map((t) => t.id + t.farbe).join();
+    if (key !== this.huettenKey || !this.huetten.length) {
+      this.huettenKey = key;
+      this.huetten = ORTE.huetten.map((_, i) => kulisseHuette(i, teams[i]));
+    }
+    // Tiefensortierung: Kulissen + Figuren
+    const liste = [];
+    const K = this.kulissen;
+    liste.push({ y: K.billboard.basis, z: () => this.zeichneBillboard(g) });
+    liste.push({ y: K.buehne.basis, z: () => this.zeichneBuehne(g) });
+    liste.push({ y: K.stand.basis, z: () => { g.drawImage(K.stand.c, K.stand.x, K.stand.y); this.zeichneDampf(g); } });
+    liste.push({ y: K.baum.basis, z: () => this.zeichneBaum(g) });
+    liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; g.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
+    for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => g.drawImage(tn.c, tn.x, tn.y) });
+    this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => { g.drawImage(h.c, h.x, h.y); if (teams[i]) this.zeichneFahne(g, h, teams[i]); } }));
+    const imEis = (pid) => ms && ms.art === "eis" && ms.raus?.includes(pid);
+    for (const o of this.figuren.values()) {
+      const p = this.person(o.id);
+      if (!p) continue;
+      liste.push({ y: o.y, z: () => this.zeichneFigur(g, o, p, imEis(o.id)) });
+    }
+    liste.sort((a, b) => a.y - b.y);
+    for (const e of liste) e.z();
+    // Effekte
+    for (const e of this.effekte) this.zeichneEffekt(g, e);
+    // Schnee
+    for (const fl of this.flocken) px(g, fl.v > 12 ? SCHNEE : "#FBF8F2", Math.round(fl.x), Math.round(fl.y), 1, 1);
+    // auf den Bildschirm
+    const c = this.ctx;
+    const k = this.kamera();
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = "#1D1A17";
+    c.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    c.drawImage(this.welt, Math.round(-k.x * k.s), Math.round(-k.y * k.s), WELT.b * k.s, WELT.h * k.s);
+    this.zeichneTexte(c, k, st);
+  }
+
+  zeichneBillboard(g) {
+    const K = this.kulissen.billboard;
+    g.drawImage(K.c, K.x, K.y);
+    const lw = this.app.leinwand?.canvas;
+    if (lw) g.drawImage(lw, ORTE.leinwand.bild.x, ORTE.leinwand.bild.y);
+    if (this.app.stand?.leinwand?.gesperrt) {
+      g.globalAlpha = 0.35; px(g, TINTE, ORTE.leinwand.bild.x, ORTE.leinwand.bild.y, LEINWAND.b, LEINWAND.h); g.globalAlpha = 1;
+    }
+  }
+
+  zeichneBuehne(g) {
+    const K = this.kulissen.buehne;
+    g.drawImage(K.c, K.x, K.y);
+    const s = K.schirm;
+    const st = this.app.stand;
+    const k = st?.programm?.find((x) => x.id === st.aktiv);
+    const farben = { ankommen: "#00965E", stories: "#1E1C1A", teams: "#F7C51E", quiz: "#2B5CB8", spiel: "#F25C9A", finale: "#E8432E" };
+    px(g, k ? farben[k.art] || "#2B5CB8" : "#2A2724", s.x, s.y, s.b, s.h);
+    // Rasterzeilen
+    for (let y = s.y; y < s.y + s.h; y += 2) { g.globalAlpha = 0.12; px(g, "#000", s.x, y, s.b, 1); }
+    g.globalAlpha = 1;
+    if (!k) {
+      for (let i = 0; i < 5; i++) px(g, Math.floor(this.zeit * 2 + i) % 5 === 0 ? GELB : "#4B443C", s.x + s.b / 2 - 10 + i * 5, s.y + s.h / 2, 2, 2);
+    }
+  }
+
+  zeichneBaum(g) {
+    const K = this.kulissen.baum;
+    g.drawImage(K.c, K.x, K.y);
+    const farben = [ROT, GELB, "#2B5CB8", "#F25C9A", "#FFFFFF"];
+    BAUMLICHTER.forEach(([dx, dy], i) => {
+      const an = Math.floor(this.zeit * 2 + i * 0.7) % 3 !== 0;
+      px(g, an ? farben[i % farben.length] : "#0A3F31", K.x + K.mx + dx, K.y + dy, 1, 1);
+    });
+  }
+
+  zeichneFahne(g, h, team) {
+    const w = Math.sin(this.zeit * 3 + h.x) > 0.6 ? 1 : 0;
+    g.save();
+    for (let y = 0; y < 9; y++) {
+      for (let x = 0; x < 12; x++) {
+        const c = team.flagge?.[y * 12 + x];
+        g.fillStyle = PALETTE[parseInt(c, 16)] || PALETTE[0];
+        g.fillRect(h.flagge.x + x, h.flagge.y + y + (x > 6 ? w : 0), 1, 1);
+      }
+    }
+    g.restore();
+  }
+
+  zeichneDampf(g) {
+    if (this.dampf <= 0 && Math.floor(this.zeit * 2) % 4) return;
+    const o = ORTE.stand;
+    for (let i = 0; i < 4; i++) {
+      const y = o.y - 9 - ((this.zeit * 10 + i * 4) % 14);
+      g.globalAlpha = 0.6 - ((this.zeit * 10 + i * 4) % 14) / 25;
+      px(g, "#FFFFFF", o.x + 8 + i * 6 + Math.round(Math.sin(this.zeit * 3 + i)), Math.round(y), 1, 2);
+    }
+    g.globalAlpha = 1;
+  }
+
+  zeichneFigur(g, o, p, nass) {
+    const x = Math.round(o.x + o.kx), y = Math.round(o.y + o.ky);
+    // Schatten
+    const hoehe = o.hoehe || 0;
+    px(g, this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8", x - 3, Math.round(o.y + (o.hoehe ? o.hoehe : 0) + o.ky), 7, 1);
+    const frame = o.schritt > 0 ? (Math.floor(o.schritt) % 4) : 0;
+    const blinzeln = Math.floor(this.zeit * 1.7 + o.id.charCodeAt(0)) % 9 === 0 && (this.zeit * 1.7) % 1 < 0.15;
+    const sp = avatarSprite(p.farbe, p.extra, frame, o.rechts, blinzeln);
+    const ax = x - Math.round(SPRITE.ox + 4.5), ay = y - (SPRITE.oy + 11);
+    if (nass) g.globalAlpha = 0.55;
+    g.drawImage(sp, ax, ay);
+    g.globalAlpha = 1;
+    // Emote
+    if (o.emote) {
+      const t = o.emote.t;
+      const hoch = Math.min(4, t * 14);
+      const ex = x - 5, ey = Math.round(ay - 6 - hoch);
+      if (t < 2) {
+        px(g, TINTE, ex, ey, 11, 10); px(g, "#FFFFFF", ex + 1, ey + 1, 9, 8); px(g, TINTE, x - 1, ey + 10, 2, 1);
+        g.drawImage(symbol(o.emote.n), ex + 2, ey + 2);
+      }
+    }
+  }
+
+  zeichneEffekt(g, e) {
+    const a = e.t;
+    if (e.art === "staub") {
+      for (let i = 0; i < 6; i++) {
+        const w = i * 1.05;
+        g.globalAlpha = Math.max(0, 1 - a * 2.5);
+        px(g, "#CFC4B0", Math.round(e.x + Math.cos(w) * a * 22), Math.round(e.y + Math.sin(w) * a * 10), 2, 1);
+      }
+    } else if (e.art === "stoss") {
+      g.globalAlpha = Math.max(0, 1 - a * 3);
+      const r = 3 + a * 20;
+      for (let i = 0; i < 8; i++) px(g, i % 2 ? GELB : "#FFFFFF", Math.round(e.x + Math.cos(i * 0.785) * r), Math.round(e.y + Math.sin(i * 0.785) * r * 0.7), 1, 1);
+    } else if (e.art === "platsch") {
+      g.globalAlpha = Math.max(0, 1 - a);
+      g.strokeStyle = "#FFFFFF"; g.lineWidth = 1;
+      g.beginPath(); g.ellipse(e.x, e.y, 3 + a * 18, 1.5 + a * 8, 0, 0, Math.PI * 2); g.stroke();
+      for (let i = 0; i < 6; i++) px(g, "#E9F5FA", Math.round(e.x - 6 + i * 2.5), Math.round(e.y - 4 - Math.sin(a * Math.PI) * (6 + (i % 3) * 3)), 1, 1);
+    } else if (e.art === "funke") {
+      g.globalAlpha = Math.max(0, 1 - a * 2);
+      for (let i = 0; i < 6; i++) px(g, i % 2 ? GELB : ROT, Math.round(e.x + Math.cos(i) * a * 16), Math.round(e.y - a * 10 + Math.sin(i) * a * 8), 1, 1);
+    } else if (e.art === "ziel") {
+      g.globalAlpha = Math.max(0, 1 - a * 2);
+      px(g, TINTE, Math.round(e.x) - 2, Math.round(e.y), 5, 1); px(g, TINTE, Math.round(e.x), Math.round(e.y) - 1, 1, 3);
+    }
+    g.globalAlpha = 1;
+  }
+
+  zeichneTexte(c, k, st) {
+    const s = k.s, d = this.dpr;
+    const f = (wx, wy) => [Math.round((wx - k.x) * s), Math.round((wy - k.y) * s)];
+    c.textAlign = "center";
+    c.textBaseline = "top";
+    // Bühnenbildschirm
+    const akt = st?.programm?.find((x) => x.id === st.aktiv);
+    const sch = this.kulissen.buehne.schirm;
+    const [bx, by] = f(sch.x + sch.b / 2, sch.y + sch.h / 2);
+    const fs = Math.max(9 * d, Math.min(s * 4.5, 20 * d));
+    c.font = `800 ${fs}px Bricolage, sans-serif`;
+    c.fillStyle = akt?.art === "teams" ? "#1D1A17" : "#F4EFE6";
+    c.textBaseline = "middle";
+    if (akt) {
+      const t = akt.titel.length > 22 ? akt.titel.slice(0, 21) + "…" : akt.titel;
+      c.fillText(t, bx, by - fs * 0.3, sch.b * s - 8 * d);
+      c.font = `${Math.max(8 * d, fs * 0.55)}px Departure, monospace`;
+      c.fillText(String(akt.nr).padStart(2, "0") + " / " + String(st.programm.length).padStart(2, "0"), bx, by + fs * 0.7);
+    }
+    // Namen
+    const nf = Math.max(9 * d, Math.min(11 * d, s * 3));
+    c.font = `${nf}px Departure, monospace`;
+    c.textBaseline = "top";
+    const ich = this.app.ich;
+    const meinTeam = st?.teams?.find((t) => t.mitglieder.includes(ich));
+    for (const o of this.figuren.values()) {
+      const p = this.person(o.id);
+      if (!p) continue;
+      const [nx, ny] = f(o.x + o.kx, o.y + o.ky + 2);
+      const name = o.id === ich ? "Du" : p.name.split(" ")[0];
+      const team = st?.teams?.find((t) => t.mitglieder.includes(o.id));
+      const w = c.measureText(name).width + 6 * d;
+      const istIch = o.id === ich;
+      const imTeam = meinTeam && team && team.id === meinTeam.id;
+      c.fillStyle = istIch ? "#1D1A17" : imTeam ? TEAMFARBEN[team.farbe].hex : "rgba(244,239,230,.82)";
+      c.fillRect(nx - w / 2, ny, w, nf + 3 * d);
+      c.fillStyle = istIch ? "#F4EFE6" : imTeam ? TEAMFARBEN[team.farbe].text : "#1D1A17";
+      c.fillText(name, nx, ny + 2 * d);
+      if (team && !imTeam && !istIch) { c.fillStyle = TEAMFARBEN[team.farbe].hex; c.fillRect(nx - w / 2, ny + nf + 2 * d, w, 2 * d); }
+      // Minispiel: Geschenkezahl
+      const ms = st?.minispiel;
+      if (ms && ms.art === "geschenke" && ms.punkte?.[o.id] && ms.phase !== "countdown") {
+        const n = String(ms.punkte[o.id]);
+        const [gx, gy] = f(o.x + o.kx, o.y + o.ky - 20 - (o.hoehe || 0));
+        c.fillStyle = GELB; c.fillRect(gx - 8 * d, gy - 2 * d, 16 * d, nf + 4 * d);
+        c.fillStyle = "#1D1A17"; c.fillText(n, gx, gy);
+      }
+    }
+    // Hütten-Namen
+    const teams = st?.teams || [];
+    c.font = `800 ${Math.max(9 * d, Math.min(s * 3.4, 15 * d))}px Bricolage, sans-serif`;
+    teams.forEach((t, i) => {
+      if (i >= ORTE.huetten.length) return;
+      const h = ORTE.huetten[i];
+      const [hx, hy] = f(h.x + h.b / 2, h.y + h.h + 7);
+      c.fillStyle = "#1D1A17";
+      c.fillText(t.name, hx, hy);
+    });
+  }
+
+}

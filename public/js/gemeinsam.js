@@ -1,0 +1,161 @@
+// Gemeinsame Konstanten für Browser und Server (der Worker importiert diese Datei mit).
+// Keine Inhalte (Fragen, Lösungen, Namen) hier hinein – das Repo ist öffentlich.
+
+export const WELT = { b: 384, h: 216 };
+
+// Pixel-Leinwand (r/place): Breite × Höhe in Leinwand-Pixeln
+export const LEINWAND = { b: 80, h: 45, abklingzeit: 4 };
+
+// 16 Farben für Leinwand und Flaggen (Index 0 = Papier/Hintergrund)
+export const PALETTE = [
+  "#F4EFE6", "#FFFFFF", "#9A948A", "#1E1C1A",
+  "#E8432E", "#9E1F2A", "#F25C9A", "#F28C28",
+  "#F7C51E", "#00965E", "#0E5B47", "#7FC8E8",
+  "#2B5CB8", "#6E4BB0", "#8A5A3B", "#E8B48E",
+];
+
+export const FARBNAMEN = [
+  "Papier", "Weiß", "Grau", "Tinte", "Rot", "Weinrot", "Pink", "Orange",
+  "Gelb", "Grün", "Tanne", "Eisblau", "Blau", "Violett", "Braun", "Haut",
+];
+
+export const FLAGGE = { b: 12, h: 9 };
+
+export const TEAMFARBEN = [
+  { name: "Rot", hex: "#E8432E", hell: "#F6B3A6", text: "#FFFFFF", pal: 4 },
+  { name: "Grün", hex: "#00965E", hell: "#9FD8BE", text: "#FFFFFF", pal: 9 },
+  { name: "Blau", hex: "#2B5CB8", hell: "#AFC3EA", text: "#FFFFFF", pal: 12 },
+  { name: "Gelb", hex: "#F7C51E", hell: "#FBE5A0", text: "#1E1C1A", pal: 8 },
+  { name: "Pink", hex: "#F25C9A", hell: "#F9C0D7", text: "#1E1C1A", pal: 6 },
+  { name: "Violett", hex: "#6E4BB0", hell: "#CDBFEA", text: "#FFFFFF", pal: 13 },
+];
+
+export const TEAMNAMEN = ["Zimtsterne", "Lebkuchen", "Glühwein", "Spekulatius", "Vanillekipferl", "Marzipan"];
+
+// Avatar-Farben = Indizes in PALETTE
+export const AVATARFARBEN = [4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 2, 3];
+
+export const EXTRAS = [
+  { id: "keins", name: "Nichts" },
+  { id: "muetze", name: "Mütze" },
+  { id: "geweih", name: "Geweih" },
+  { id: "krone", name: "Krone" },
+  { id: "elfe", name: "Elfenhut" },
+  { id: "kopfhoerer", name: "Kopfhörer" },
+  { id: "schal", name: "Schal" },
+  { id: "brille", name: "Brille" },
+  { id: "stern", name: "Stern" },
+];
+
+export const EMOTES = [
+  { id: "herz", name: "Herz", taste: "1" },
+  { id: "stern", name: "Stern", taste: "2" },
+  { id: "haha", name: "Haha", taste: "3" },
+  { id: "prost", name: "Prost", taste: "4" },
+];
+
+// Orte im Dorf (Kunstpixel)
+export const ORTE = {
+  leinwand: { x: 10, y: 10, b: 88, h: 53, bild: { x: 14, y: 14 }, zone: { x: 6, y: 66, b: 96, h: 22 } },
+  buehne: { x: 146, y: 6, b: 92, h: 50, zone: { x: 146, y: 58, b: 92, h: 18 } },
+  see: { x: 318, y: 54, rx: 56, ry: 36 },
+  baum: { x: 192, y: 118 },
+  stand: { x: 96, y: 102, b: 32, h: 22, zone: { x: 92, y: 124, b: 40, h: 14 } },
+  schneemann: { x: 262, y: 118 },
+  huetten: [0, 1, 2, 3, 4, 5].map((i) => ({ x: 14 + i * 60, y: 156, b: 48, h: 40, tuer: { x: 14 + i * 60 + 24, y: 196 } })),
+};
+
+export const SPAWN = { x: 192, y: 140, r: 26 };
+
+// Hindernisse als Rechtecke (Kollision der Füße)
+export const HINDERNISSE = [
+  // Beine der Leinwand
+  { x: 16, y: 58, b: 4, h: 8 }, { x: 88, y: 58, b: 4, h: 8 },
+  // Bühne (Bau ohne Vorplatz)
+  { x: 146, y: 6, b: 92, h: 46 },
+  // Glühweinstand
+  { x: 96, y: 108, b: 32, h: 14 },
+  // Schneemann
+  { x: 256, y: 114, b: 12, h: 8 },
+  // Baumstamm/Krone unten
+  { x: 180, y: 112, b: 24, h: 12 },
+  // Hütten (Wände)
+  ...[0, 1, 2, 3, 4, 5].map((i) => ({ x: 14 + i * 60, y: 166, b: 48, h: 28 })),
+];
+
+// kleine Tannen am Rand (nur Deko, Stamm als Hindernis)
+export const TANNEN = [
+  [6, 96], [24, 120], [8, 140], [132, 70], [250, 78], [372, 102], [356, 128], [376, 146], [232, 96], [146, 132], [60, 98], [290, 136],
+];
+
+export const TEMPO = { laufen: 62, dash: 230, dashZeit: 0.16, dashPause: 1.1, eisBeschl: 170, eisMax: 82, eisDaempf: 0.7 };
+
+export const AVATAR = { r: 4 };
+
+export function aufSee(x, y, schrumpf = 1) {
+  const s = ORTE.see;
+  const dx = (x - s.x) / (s.rx * schrumpf);
+  const dy = (y - s.y) / (s.ry * schrumpf);
+  return dx * dx + dy * dy <= 1;
+}
+
+export function eisSchrumpf(start, ende, jetzt) {
+  const anteil = Math.min(1, Math.max(0, (jetzt - start) / Math.max(1, ende - start)));
+  return 1 - 0.68 * anteil;
+}
+
+export function frei(x, y, r = AVATAR.r) {
+  if (x < 4 + r || x > WELT.b - 4 - r || y < 12 + r || y > WELT.h - 3) return false;
+  for (const h of HINDERNISSE) {
+    if (x + r > h.x && x - r < h.x + h.b && y + r * 0.6 > h.y && y - r * 0.6 < h.y + h.h) return false;
+  }
+  for (const [tx, ty] of TANNEN) {
+    if (Math.abs(x - tx) < r + 2 && Math.abs(y - ty) < r * 0.6 + 2) return false;
+  }
+  return true;
+}
+
+export function zufallsplatz(zufall = Math.random, nichtSee = true) {
+  for (let i = 0; i < 400; i++) {
+    const x = 12 + zufall() * (WELT.b - 24);
+    const y = 76 + zufall() * (WELT.h - 90);
+    if (frei(x, y, 6) && (!nichtSee || !aufSee(x, y, 1.05))) return { x: Math.round(x), y: Math.round(y) };
+  }
+  return { x: SPAWN.x, y: SPAWN.y };
+}
+
+export const KAPITELARTEN = {
+  ankommen: "Ankommen",
+  stories: "Black Stories",
+  teams: "Teamauslosung",
+  quiz: "Quizrunde",
+  spiel: "Spiel",
+  finale: "Siegerehrung",
+};
+
+export function normalisiere(t) {
+  return String(t || "")
+    .toLowerCase()
+    .replace(/ß/g, "ss")
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/^(der|die|das|the|ein|eine)\s+/, "")
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+// Levenshtein für den Vorschlag „richtig“ (Tippfehler zählen)
+export function aehnlich(a, b) {
+  a = normalisiere(a); b = normalisiere(b);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length > 5 && (a.includes(b) || b.includes(a)) && Math.min(a.length, b.length) / Math.max(a.length, b.length) > 0.6) return true;
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 2) return false;
+  let vor = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const akt = [i];
+    for (let j = 1; j <= n; j++) akt[j] = Math.min(vor[j] + 1, akt[j - 1] + 1, vor[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    vor = akt;
+  }
+  const grenze = Math.max(a.length, b.length) <= 4 ? 0 : Math.max(a.length, b.length) <= 8 ? 1 : 2;
+  return vor[n] <= grenze;
+}

@@ -1,67 +1,30 @@
 <!doctype html>
-<html lang="de">
+<html lang="de" class="regie">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Spielleitung · Weihnachtsfeier</title>
-  <link rel="stylesheet" href="/stil.css">
+  <meta name="theme-color" content="#1D1A17">
+  <title>Regie · Weihnachtsfeier</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%231D1A17'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23E8432E'/%3E%3C/svg%3E">
+  <link rel="preload" href="/schriften/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/schriften/departure-mono.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/css/basis.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <script type="module" src="/js/admin.js"></script>
 </head>
-<body class="admin">
-  <header class="kopf">
-    <h1>Spielleitung</h1>
-    <p><a href="/" target="_blank" rel="noopener">Seite der Gäste öffnen ↗</a></p>
-  </header>
-  <form id="anmeldung" class="karte">
-    <label for="pw">Passwort der Spielleitung</label>
-    <div class="reihe">
-      <input id="pw" type="password" autocomplete="current-password" required>
-      <button class="knopf knopf--haupt">Anmelden</button>
-    </div>
-  </form>
-  <p id="meldung" class="meldung" role="alert" hidden></p>
-  <main id="pult" hidden>
-    <section class="karte">
-      <h2>Hinweis für alle</h2>
-      <form id="hinweisform" class="reihe">
-        <input id="hinweistext" maxlength="300" placeholder="z. B. Pause bis 20:15 Uhr" aria-label="Hinweis">
-        <button class="knopf">Anzeigen</button>
-        <button class="knopf" type="button" id="hinweisweg">Entfernen</button>
-      </form>
-    </section>
-    <section class="karte">
-      <h2>Türchen freigeben</h2>
-      <p class="klein">Ein Klick gibt die Fläche bei allen frei, ein zweiter Klick verschließt sie wieder.</p>
-      <div id="freigaben"></div>
-    </section>
-    <section class="karte">
-      <h2>Teams</h2>
-      <div id="teamstand"></div>
-      <details id="losen">
-        <summary>Teams auslosen …</summary>
-        <label for="namen">Wer ist dabei? (ein Name je Zeile)</label>
-        <textarea id="namen" rows="8"></textarea>
-        <div class="reihe">
-          <label for="anzahl">Anzahl Teams</label>
-          <input id="anzahl" type="number" min="1" max="12" value="4">
-          <button class="knopf" type="button" id="auslosen">Auslosen</button>
-        </div>
-        <div id="losvorschau"></div>
-      </details>
-    </section>
-    <section class="karte">
-      <h2>Punkte</h2>
-      <div id="punkte"></div>
-    </section>
-    <section class="karte">
-      <h2>Zurücksetzen</h2>
-      <div class="reihe">
-        <button class="knopf" data-reset="freigaben">Alle Türchen schließen</button>
-        <button class="knopf" data-reset="punkte">Punkte löschen</button>
-        <button class="knopf knopf--gefahr" data-reset="alles">Alles zurücksetzen</button>
-      </div>
-    </section>
+<body>
+  <main id="tuer" class="tuer" hidden>
+    <form class="tuer__karte" data-login>
+      <p class="mono tuer__vor">Weihnachtsfeier · Spielleitung</p>
+      <h1 class="tuer__titel">Regie&shy;pult</h1>
+      <label class="mono" for="pw">Passwort</label>
+      <input class="feld" id="pw" name="pw" type="password" autocomplete="current-password" required>
+      <p class="tuer__fehler" data-login-fehler role="alert" hidden></p>
+      <button class="knopf knopf--rot knopf--gross">Anmelden</button>
+      <p class="klein">Das Passwort ist bei Cloudflare als Geheimnis <code>ADMIN_PASSWORT</code> hinterlegt.</p>
+    </form>
   </main>
-  <script type="module" src="/admin.js"></script>
+  <div id="pult" class="pult" hidden></div>
 </body>
 </html>
