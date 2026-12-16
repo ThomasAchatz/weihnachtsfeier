@@ -568,6 +568,15 @@ function effekt(m) {
     case "bsLos": spiele("los"); break;
     case "bsTipp": spiele("piep"); break;
     case "raum": case "hauptraum": break; // Hinweis kommt über den Stand (rufPruefen)
+    case "ei": {
+      const t = app.stand?.teams?.find((x) => x.id === m.team);
+      const meins = t?.mitglieder.includes(app.ich);
+      spiele(meins ? "jubel" : "tusch");
+      meldung(meins ? `Geheimnis gefunden! Ihr seid alle zusammen zur Hütte gelaufen – +1 Punkt für ${t?.name || "euer Team"}.`
+        : `${m.name || "Ein Team"} hat das Geheimnis der Hütte gefunden – +1 Punkt!`, 6000);
+      if (meins) { konfetti(undefined, 160); app.vibrieren?.([60, 40, 120]); }
+      break;
+    }
     case "spielLink": spiele("glocke"); app.neuAuf?.("buehne"); meldung("Neuer Spiel-Link – auf der Bühne anklicken.", 5000); break;
     case "weltreise": {
       spiele("tusch");

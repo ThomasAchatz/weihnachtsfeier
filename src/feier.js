@@ -73,6 +73,7 @@ function neuerStand() {
     raumRuf: null,
     hauptraumRuf: null,
     spielLinkNeu: null,
+    eier: {},
   };
 }
 
@@ -297,6 +298,44 @@ export class Feier extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  // ── Easter Egg: alle Teammitglieder laufen selbst zu ihrer Hütte ──
+  // Zählt nur, wer von außen in den Bereich um die Hütte gelaufen ist (nicht hingeflogen, gezogen, gesetzt).
+  huettenBereich(team) {
+    const i = this.s.teams.indexOf(team);
+    if (i < 0) return null;
+    const h = ORTE.huetten[i % ORTE.huetten.length];
+    return { x0: h.x - 10, x1: h.x + h.b + 10, y0: h.y + 14, y1: h.tuer.y + 20 };
+  }
+
+  eiSchritt(info, alt, gezogen) {
+    const s = this.s;
+    if (!s.teamsSichtbar) { info.ei = false; return; }
+    const team = this.teamVon(info.pid);
+    const b = team && this.huettenBereich(team);
+    if (!b) { info.ei = false; return; }
+    const drin = (p) => p && p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1;
+    if (!drin(info) || gezogen) info.ei = false;
+    else if (!drin(alt)) info.ei = true; // von außen hineingelaufen
+  }
+
+  eiPruefen(pid) {
+    const s = this.s;
+    if (!s.teamsSichtbar) return;
+    const team = this.teamVon(pid);
+    if (!team) return;
+    s.eier ||= {};
+    if (s.eier[team.id]) return;
+    // je Person: ist sie mit irgendeinem Gerät selbst hineingelaufen?
+    const da = new Map();
+    for (const w of this.sockets()) { const i = this.info(w); if (i.pid) da.set(i.pid, da.get(i.pid) || !!i.ei); }
+    const menschen = team.mitglieder.filter((p) => this.leute[p] && !this.leute[p].bot && da.has(p));
+    if (menschen.length < 2 || !menschen.every((p) => da.get(p))) return;
+    s.eier[team.id] = Date.now();
+    s.extra.push({ team: team.id, n: 1, grund: "Geheimnis der Hütte", t: Date.now() });
+    this.anAlle({ t: "fx", art: "ei", team: team.id, name: team.name });
+    this.geaendert();
+  }
+
   startplatz(pid) {
     const team = this.teamVon(pid);
     if (team && this.s.teamsSichtbar) {
@@ -376,9 +415,12 @@ export class Feier extends DurableObject {
       case "m": {
         const x = zahl(m.x, 0, WELT.b, info.x), y = zahl(m.y, 0, WELT.h, info.y);
         const vx = zahl(m.vx, -300, 300), vy = zahl(m.vy, -300, 300);
+        const alt = { x: info.x, y: info.y };
         info.x = Math.round(x * 10) / 10; info.y = Math.round(y * 10) / 10; info.vx = Math.round(vx); info.vy = Math.round(vy);
+        this.eiSchritt(info, alt, !!m.g);
         ws.serializeAttachment(info);
         this.anAlle({ t: "m", p: pid, x: info.x, y: info.y, vx: info.vx, vy: info.vy, d: m.d ? 1 : undefined }, ws);
+        if (info.ei) this.eiPruefen(pid);
         return;
       }
       case "s": {
@@ -398,6 +440,7 @@ export class Feier extends DurableObject {
         const x1 = zahl(m.x1, 0, WELT.b, info.x), y1 = zahl(m.y1, 0, WELT.h, info.y);
         const h = zahl(m.h, 0, 160, 60), d = zahl(m.d, 0.3, 4, 1.5);
         info.x = Math.round(x1 * 10) / 10; info.y = Math.round(y1 * 10) / 10; info.vx = 0; info.vy = 0;
+        info.ei = false;
         ws.serializeAttachment(info);
         this.anAlle({ t: "k", p: pid, x1: info.x, y1: info.y, h, d }, ws);
         return;
@@ -779,6 +822,7 @@ export class Feier extends DurableObject {
       karten: this.kartenOeffentlich(),
       hauptraum: this.inhalt.hauptraum?.url ? this.inhalt.hauptraum : null,
       raumRuf: s.raumRuf, hauptraumRuf: s.hauptraumRuf,
+      eier: s.teamsSichtbar ? s.eier || {} : {},
       leinwand: s.leinwand,
       finale: s.finale.stufe > 0 ? this.finaleDaten() : { stufe: 0 },
       zeitraffer: s.buehne?.modus === "zeitraffer" ? s.buehne : null,

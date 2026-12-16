@@ -481,7 +481,7 @@ export class Welt {
       // Ansicht gewechselt: aus dem Katapult aussteigen bzw. sofort landen
       const k = this.katapult;
       if (k?.phase === "laden") this.katAussteigen();
-      else if (k) { const f = this.ichF(); this.katapult = null; f.x = k.wurf.x1; f.y = k.wurf.y1; f.hoehe = 0; this.sendePosition(true); }
+      else if (k) { const f = this.ichF(); this.katapult = null; f.x = k.wurf.x1; f.y = k.wurf.y1; f.hoehe = 0; this.gezogen = true; this.sendePosition(true); }
     }
   }
 
@@ -655,6 +655,15 @@ export class Welt {
 
   // Effekte vom Server, die nur das Dorf betreffen
   fx(m) {
+    if (m.art === "ei") {
+      const i = (this.app.stand?.teams || []).findIndex((t) => t.id === m.team);
+      const h = ORTE.huetten[i];
+      if (h) {
+        for (let k = 0; k < 6; k++) this.effekte.push({ art: "funke", x: h.x + 4 + k * 8, y: h.y + (k % 2 ? 2 : -4), t: -k * 0.12 });
+        this.effekte.push({ art: "wort", x: h.x + h.b / 2, y: h.y - 16, t: 0, dauer: 3, text: "Geheimnis! +1", farbe: GELB });
+      }
+      return;
+    }
     if (m.art === "schlittenMusik") { this.meinSchlitten = null; this.musikSeit = this.zeit; }
     else if (m.art === "schlittenStopp") {
       this.meinSchlitten = null;
@@ -886,7 +895,7 @@ export class Welt {
       f.y = fl.von.y + (fl.nach.y - fl.von.y) * e - Math.sin(a * Math.PI) * 60;
       f.hoehe = Math.sin(a * Math.PI) * 60;
       f.rechts = fl.nach.x >= fl.von.x;
-      if (a >= 1) { f.y = fl.nach.y; f.hoehe = 0; this.flug = null; this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 }); spiele("schubs"); this.sendePosition(true); fl.fertig?.(); }
+      if (a >= 1) { f.y = fl.nach.y; f.hoehe = 0; this.flug = null; this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 }); spiele("schubs"); this.gezogen = true; this.sendePosition(true); fl.fertig?.(); }
     } else if (this.katapult) {
       const k = this.katapult;
       this.ziel = null; this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0;
@@ -901,6 +910,7 @@ export class Welt {
         if (b.fertig) {
           this.katapult = null; f.hoehe = 0;
           this.katLandung(f.x, f.y, true);
+          this.gezogen = true;
           this.sendePosition(true);
         }
       }
@@ -1069,7 +1079,10 @@ export class Welt {
     if (!faellig || (!sofort && jetzt - this.letzteSendung < 110)) return;
     this.letzteRichtung = richtung;
     this.letzteSendung = jetzt;
-    this.app.netz.sende({ t: "m", x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10, vx: Math.round(f.vx), vy: Math.round(f.vy), d: dash ? 1 : undefined });
+    // g = nicht selbst gelaufen (Flug, Katapult, Schlitten, geschubst) – zählt nicht fürs Hütten-Geheimnis
+    const g = this.gezogen || this.flug || this.katapult || this.meinSchlitten || Math.hypot(this.stoss.x, this.stoss.y) > 4;
+    this.gezogen = false;
+    this.app.netz.sende({ t: "m", x: Math.round(f.x * 10) / 10, y: Math.round(f.y * 10) / 10, vx: Math.round(f.vx), vy: Math.round(f.vy), d: dash ? 1 : undefined, g: g ? 1 : undefined });
   }
 
   hudAktualisieren() {
@@ -1192,7 +1205,11 @@ export class Welt {
     liste.push({ y: K.baum.basis, z: () => this.zeichneBaum(v) });
     liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; v.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
     for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => v.drawImage(tn.c, tn.x, tn.y) });
-    this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => { v.drawImage(h.c, h.x, h.y); if (teams[i]) this.zeichneFahne(v, h, teams[i]); } }));
+    const eier = st?.eier || {};
+    this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => {
+      v.drawImage(h.c, h.x, h.y);
+      if (teams[i]) { this.zeichneFahne(v, h, teams[i]); if (eier[teams[i].id]) this.zeichneGeheimnis(v, i); }
+    } }));
     liste.push({ y: KAT.y + 3, z: () => this.zeichneKatapult(v) });
     // Schlitten
     const sl = ms && ms.art === "schlitten" && ms.phase === "laeuft" ? ms.sl : null;
@@ -1341,6 +1358,28 @@ export class Welt {
     }
   }
 
+  // Hütte eines Teams, das das Geheimnis gefunden hat: Lichterkette, leuchtende Fenster, Stern auf dem Dach
+  zeichneGeheimnis(g, i) {
+    const o = ORTE.huetten[i];
+    const p = 0.5 + 0.5 * Math.sin(this.zeit * 3 + i);
+    g.globalAlpha = 0.35 + 0.35 * p;
+    for (const fx of [o.x + 7, o.x + 35]) px(g, GELB, fx, o.y + 19, 7, 6);
+    g.globalAlpha = 0.18 + 0.12 * p;
+    for (const fx of [o.x + 4, o.x + 32]) px(g, GELB, fx, o.y + 16, 13, 12);
+    g.globalAlpha = 1;
+    const farben = [ROT, GELB, "#3D6FD1", "#F25C9A", "#FFFFFF"];
+    for (let k = 0, x = o.x + 1; x < o.x + o.b - 1; k++, x += 3) {
+      const an = Math.floor(this.zeit * 3 + k * 0.6) % 3 !== 0;
+      px(g, an ? farben[k % farben.length] : "#5E3B25", x, o.y + 11 + (k % 2), 1, 1);
+    }
+    const cx = o.x + Math.round(o.b / 2), cy = o.y - 8;
+    g.globalAlpha = 0.25 + 0.25 * p;
+    px(g, GELB, cx - 3, cy - 3, 7, 7);
+    g.globalAlpha = 1;
+    px(g, TINTE, cx - 2, cy - 1, 5, 3); px(g, TINTE, cx - 1, cy - 3, 3, 7);
+    px(g, GELB, cx - 1, cy, 3, 1); px(g, GELB, cx, cy - 2, 1, 5);
+  }
+
   zeichneFahne(g, h, team) {
     const w = Math.sin(this.zeit * 3 + h.x) > 0.6 ? 1 : 0;
     g.save();
@@ -1466,6 +1505,7 @@ export class Welt {
 
   zeichneEffekt(g, e) {
     const a = e.t;
+    if (a < 0) return;
     if (e.art === "staub") {
       for (let i = 0; i < 6; i++) {
         const w = i * 1.05;
