@@ -1,5 +1,5 @@
 // Einstieg für Gäste: Eintrittskarte, Avatar, Ansichten (Bühne, Dorf, Team, Leinwand, Ich).
-import { AVATARFARBEN, EXTRAS, PALETTE, TEAMFARBEN } from "./gemeinsam.js";
+import { AVATARFARBEN, AVATARPALETTE, EXTRAS, PALETTE, TEAMFARBEN } from "./gemeinsam.js";
 import { $, $$, esc, meldung, speicher, dauerText, datumText, zweistellig, frage, konfetti } from "./ui.js";
 import { Netz, api } from "./netz.js";
 import { spiele, entsperren, stumm, setzeStumm, melodie } from "./ton.js";
@@ -561,7 +561,11 @@ function effekt(m) {
     case "jubel": spiele("jubel"); if (app.ansicht === "buehne") konfetti(undefined, m.p === app.ich ? 200 : 90); break;
     case "aufdecken": spiele(m.stufe === 0 ? "klick" : m.stufe === 1 ? "stempel" : "trommel"); break;
     case "stifte": spiele("stifte"); break;
-    case "platsch": app.welt.platsch(m.p); if (m.p === app.ich) meldung("Platsch! Du bist im Wasser gelandet."); break;
+    case "platsch": {
+      const nass = app.welt.platsch(m.p);
+      if (m.p === app.ich) meldung(nass ? "Platsch! Du bist ins Wasser gefallen und untergegangen – du bist raus." : "Zu spät – du warst bei „Los“ nicht auf der Scholle.", 4500);
+      break;
+    }
     case "spielEnde": spiele("jubel"); melodie(false); break;
     case "bereit": spiele("tusch"); break;
     case "schlittenStopp": melodie(false); break;
@@ -738,7 +742,7 @@ function baueIch(root) {
         <p class="mono">So siehst du im Dorf aus</p>
         <h1 class="ich__titel">Dein Avatar.</h1>
         <fieldset class="ich__gruppe"><legend class="mono">Farbe</legend><div class="ich__farben" data-farben>
-          ${AVATARFARBEN.map((f) => `<button type="button" class="ich__farbe" data-farbe="${f}" style="--f:${PALETTE[f]}" aria-label="Farbe ${f}"></button>`).join("")}
+          ${AVATARFARBEN.map((f) => `<button type="button" class="ich__farbe" data-farbe="${f}" style="--f:${AVATARPALETTE[f]}" aria-label="Farbe ${f}"></button>`).join("")}
         </div></fieldset>
         <fieldset class="ich__gruppe"><legend class="mono">Auf dem Kopf (und drumherum)</legend><div class="ich__extras" data-extras>
           ${EXTRAS.map((x) => `<button type="button" class="ich__extra" data-extra="${x.id}"><canvas width="${SPRITE.b * 4}" height="${SPRITE.h * 4}" data-extracanvas="${x.id}"></canvas><span>${esc(x.name)}</span></button>`).join("")}
@@ -803,7 +807,15 @@ function ichAktualisieren() {
   root.querySelector("[data-ichname]").textContent = p.name;
   const t = app.stand?.teams?.find((x) => x.mitglieder.includes(app.ich));
   root.querySelector("[data-ichteam]").textContent = t ? `Team ${t.name}` : "Noch ohne Team";
-  root.querySelectorAll("[data-farbe]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.farbe) === p.farbe)));
+  // Farben, die schon jemand anderes hat, sind gesperrt (jede Person möglichst eine eigene)
+  const belegt = new Map((app.stand?.leute || []).filter((x) => !x.bot && x.id !== p.id).map((x) => [x.farbe, x.name]));
+  root.querySelectorAll("[data-farbe]").forEach((b) => {
+    const f = Number(b.dataset.farbe);
+    b.setAttribute("aria-pressed", String(f === p.farbe));
+    const wer = belegt.get(f);
+    b.disabled = !!wer && f !== p.farbe;
+    b.title = b.disabled ? `Schon vergeben an ${wer}` : "";
+  });
   root.querySelectorAll("[data-extra]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.extra === p.extra)));
   root.querySelectorAll("[data-extracanvas]").forEach((c) => {
     const g = c.getContext("2d");

@@ -1383,7 +1383,7 @@ function minispielKarteHtml(ms, kompakt = false) {
     : drin.map((p) => ({ p, n: ms.art === "eis" ? "auf dem Eis" : "im Spiel" }));
   let mitte = "";
   if (ms.phase === "bereit") {
-    mitte = `<p class="ms-bereit">Alle sind im Dorf und sehen „Macht euch bereit“. ${ms.teilnehmer.length} spielen mit – wer jetzt noch kommt, ist auch dabei.</p>
+    mitte = `<p class="ms-bereit">Alle sind im Dorf und sehen „Macht euch bereit“. ${ms.teilnehmer.length} spielen mit – wer jetzt noch kommt, ist auch dabei.${ms.art === "eis" ? " <b>Eisscholle:</b> Starte erst, wenn alle über den Steg auf der Scholle stehen (im Dorf zu sehen). Wer beim Start nicht drauf ist, ist raus." : ""}</p>
       <button class="knopf knopf--gelb knopf--gross knopf--breit ms-los" ${X({ a: "minispielLos" })}>▶ Countdown starten</button>`;
   } else if (ms.phase === "countdown" || ms.phase === "laeuft") {
     const ziel = ms.phase === "countdown" ? ms.start : ms.art === "schlitten" ? null : ms.ende;

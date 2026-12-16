@@ -1157,3 +1157,4 @@ a.tm-raum__link:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 
   .wr-liste li { grid-template-columns: 64px minmax(0, 1fr) 44px; }
   .wr-liste li span:not(.mono) { display: none; }
 }
+.ich__farbe:disabled { cursor: not-allowed; opacity: .35; background-image: linear-gradient(135deg, transparent 46%, var(--tinte) 46%, var(--tinte) 54%, transparent 54%); }

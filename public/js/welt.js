@@ -1,6 +1,6 @@
 // Das Dorf: Pixelwelt mit allen Avataren. Laufen, Schubsen, Emotes, Minispiele.
 import {
-  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN, EISFLAECHE, aufEisflaeche,
+  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN, EISFLAECHE, aufEisflaeche, SCHOLLE, STEG, aufSteg,
 } from "./gemeinsam.js";
 import { avatarSprite, sonderFigur, SPRITE, symbol, geschenk, zeichneFlagge, TINTE } from "./sprites.js";
 import { spiele } from "./ton.js";
@@ -10,7 +10,7 @@ const TOUCH = typeof matchMedia === "function" && matchMedia("(pointer: coarse)"
 const SPIELNAMEN = { geschenke: "Geschenkejagd", eis: "Eisscholle", schlitten: "Schlitten-Stopp" };
 const SPIELREGELN = {
   geschenke: "Sammle so viele Geschenke wie möglich – auch auf dem See. Wer geschubst wird, verliert eins.",
-  eis: "Alle stehen auf dem zugefrorenen See. Er schmilzt. Wer ins Wasser fällt, ist raus.",
+  eis: "Lauf über den Steg auf die Eisscholle. Bei „Los“ bricht der Steg weg und die Scholle schmilzt. Wer ins Wasser fällt, geht unter und ist raus.",
   schlitten: "Läuft die Musik, lauft herum. Stoppt sie, fallen Schlitten vom Himmel – einer zu wenig. Wer keinen erwischt, ist raus. Schubsen erlaubt.",
 };
 
@@ -134,29 +134,82 @@ function zeichneBoden() {
   return c;
 }
 
-function zeichneSee(g, schrumpf = 1, eisSpiel = false, t = 0) {
+function zeichneSee(g, W = null, t = 0) {
   const s = ORTE.see;
   g.save();
-  if (eisSpiel) {
-    g.fillStyle = WASSER;
-    g.beginPath(); g.ellipse(s.x, s.y, s.rx + 2, s.ry + 2, 0, 0, Math.PI * 2); g.fill();
-    g.fillStyle = "#4B78CC";
-    for (let i = 0; i < 18; i++) {
-      const w = i * 0.7 + t * 0.6, r = 0.55 + ((i * 37) % 40) / 100;
-      px(g, "#4B78CC", Math.round(s.x + Math.cos(w) * s.rx * r), Math.round(s.y + Math.sin(w * 1.3) * s.ry * r), 3, 1);
-    }
-  } else {
+  if (!W) {
+    // Normalzustand: zugefrorener See
     g.fillStyle = EIS_R;
     g.beginPath(); g.ellipse(s.x, s.y, s.rx + 1, s.ry + 1, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = EIS;
+    g.beginPath(); g.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2); g.clip();
+    for (let i = 0; i < 7; i++) px(g, "#E9F5FA", s.x - 40 + i * 13, s.y - 20 + (i % 3) * 9, 9, 1);
+    g.strokeStyle = "#A9D3E6"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(s.x - 20, s.y + 4); g.lineTo(s.x - 6, s.y + 10); g.lineTo(s.x + 8, s.y + 6); g.lineTo(s.x + 22, s.y + 16); g.stroke();
+    g.restore();
+    return;
   }
-  g.fillStyle = EIS;
-  g.beginPath(); g.ellipse(s.x, s.y, s.rx * schrumpf, s.ry * schrumpf, 0, 0, Math.PI * 2); g.fill();
-  // Glanzstreifen und Risse
-  g.beginPath(); g.ellipse(s.x, s.y, s.rx * schrumpf, s.ry * schrumpf, 0, 0, Math.PI * 2); g.clip();
-  for (let i = 0; i < 7; i++) px(g, "#E9F5FA", s.x - 40 + i * 13, s.y - 20 + (i % 3) * 9, 9, 1);
-  g.strokeStyle = "#A9D3E6"; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(s.x - 20, s.y + 4); g.lineTo(s.x - 6, s.y + 10); g.lineTo(s.x + 8, s.y + 6); g.lineTo(s.x + 22, s.y + 16); g.stroke();
+  // Minispiel: offenes Wasser mit Wellen
+  g.fillStyle = "#1D4494";
+  g.beginPath(); g.ellipse(s.x, s.y, s.rx + 2, s.ry + 2, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = WASSER;
+  g.beginPath(); g.ellipse(s.x, s.y, s.rx + 1, s.ry + 1, 0, 0, Math.PI * 2); g.fill();
+  g.save();
+  g.beginPath(); g.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2); g.clip();
+  for (let i = 0; i < 30; i++) {
+    const w = i * 2.39, r = 0.3 + ((i * 37) % 70) / 100;
+    const x = Math.round(s.x + Math.cos(w) * s.rx * r + Math.sin(t * 0.8 + i) * 3);
+    const y = Math.round(s.y + Math.sin(w) * s.ry * r);
+    px(g, i % 3 ? "#4B78CC" : "#6F95DA", x, y, 3 + (i % 3), 1);
+  }
+  // Treibende Bretter vom Steg
+  if (W.bruch > 0.4) {
+    const a = W.bruch;
+    for (let i = 0; i < 3; i++) {
+      const x = Math.round(STEG.x - 10 + i * 9 + Math.sin(a * 0.4 + i) * 6 + (i - 1) * a * 0.6);
+      const y = Math.round(STEG.y0 + 10 + i * 3 + Math.sin(a * 1.3 + i * 2) * 1.5);
+      px(g, HOLZ_D, x - 1, y, 7, 3); px(g, HOLZ, x, y, 5, 2);
+    }
+  }
   g.restore();
+  // Scholle: Eisdicke unten, Oberfläche, Glanz und Risse
+  const rx = s.rx * W.s, ry = s.ry * W.s;
+  g.fillStyle = "#6FA9C6";
+  g.beginPath(); g.ellipse(s.x, s.y + 2, rx + 0.5, ry + 0.5, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = EIS_R;
+  g.beginPath(); g.ellipse(s.x, s.y + 1, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = EIS;
+  g.beginPath(); g.ellipse(s.x, s.y, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  g.save();
+  g.beginPath(); g.ellipse(s.x, s.y, rx, ry, 0, 0, Math.PI * 2); g.clip();
+  for (let i = 0; i < 7; i++) px(g, "#E9F5FA", s.x - 36 + i * 12, s.y - 18 + (i % 3) * 8, 8, 1);
+  g.strokeStyle = "#A9D3E6"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(s.x - 18, s.y + 3); g.lineTo(s.x - 6, s.y + 8); g.lineTo(s.x + 7, s.y + 5); g.lineTo(s.x + 19, s.y + 13); g.stroke();
+  g.restore();
+  // Steg (bricht bei „Los“ weg)
+  if (W.steg) zeichneSteg(g, 0);
+  else if (W.bruch >= 0 && W.bruch < 1.2) zeichneSteg(g, W.bruch / 1.2);
+  g.restore();
+}
+
+function zeichneSteg(g, bruch) {
+  const x0 = STEG.x - 6, b = 13, y0 = STEG.y0, y1 = STEG.y1 - 3;
+  if (bruch <= 0) {
+    px(g, TINTE, x0 - 1, y0 - 1, b + 2, y1 - y0 + 2);
+    for (let y = y0; y < y1; y += 3) { px(g, HOLZ, x0, y, b, 2); px(g, "#A6714D", x0, y, b, 1); px(g, HOLZ_D, x0, y + 2, b, 1); }
+    for (let y = y0 + 4; y < y1; y += 8) { px(g, HOLZ_D, x0 - 2, y, 2, 3); px(g, HOLZ_D, x0 + b, y, 2, 3); }
+    return;
+  }
+  // Bretter fallen auseinander und versinken
+  g.globalAlpha = Math.max(0, 1 - bruch);
+  let i = 0;
+  for (let y = y0; y < y1; y += 3, i++) {
+    const dx = Math.round((i % 2 ? 1 : -1) * bruch * (3 + (i % 3) * 2));
+    const dy = Math.round(bruch * bruch * (4 + (i % 4)));
+    px(g, HOLZ_D, x0 + dx - 1, y + dy, b + 2, 3); px(g, HOLZ, x0 + dx, y + dy, b, 2);
+  }
+  g.globalAlpha = 1;
 }
 
 function kulisseBillboard() {
@@ -250,6 +303,8 @@ function kulisseBaum() {
   px(g, GELB, mx - 1, 0, 3, 7); px(g, GELB, mx - 3, 2, 7, 3); px(g, TINTE, mx, 3, 1, 1);
   return { c, x: o.x - mx, y: o.y - 58, basis: o.y + 6, mx };
 }
+
+const SINKEN = 1.7; // Sekunden: so lange dauert das Untergehen im Eis-Minispiel
 
 const BAUMLICHTER = [[0, 14], [-6, 22], [5, 20], [-10, 32], [9, 30], [0, 34], [-16, 46], [14, 44], [-4, 48], [6, 52], [-19, 52], [20, 52], [-8, 40], [12, 38]];
 
@@ -578,7 +633,7 @@ export class Welt {
     for (const [pid, x, y] of l) {
       const f = this.figur(pid);
       f.x = x; f.y = y; f.vx = 0; f.vy = 0; f.kx = 0; f.ky = 0;
-      if (pid === this.app.ich) { this.stoss = { x: 0, y: 0 }; this.ziel = null; this.eisRausGesendet = null; this.sendePosition(true); }
+      if (pid === this.app.ich) { this.stoss = { x: 0, y: 0 }; this.ziel = null; this.eisRausGesendet = null; this.sinken = null; f.sinkt = 0; this.gezogen = true; this.sendePosition(true); }
     }
   }
 
@@ -623,10 +678,17 @@ export class Welt {
     }
     if (m.p === this.app.ich) { spiele(m.id ? "geschenk" : "verloren"); }
   }
+  // Jemand ist raus: im Wasser geht er unter, an Land war er nur zu spät. Gibt zurück, ob er im Wasser war.
   platsch(pid) {
     const f = this.figuren.get(pid);
-    if (f) this.effekte.push({ art: "platsch", x: f.x, y: f.y, t: 0 });
+    if (!f) return false;
+    const nass = aufSee(f.x, f.y, 1.04);
+    if (!nass) return false;
+    if (!(f.sinkt && this.zeit - f.sinkt < SINKEN)) f.sinkt = this.zeit;
+    if (pid !== this.app.ich) { f.vx = 0; f.vy = 0; }
+    this.effekte.push({ art: "platsch", x: f.x, y: f.y, t: 0 });
     if (pid === this.app.ich || this.sichtbar) spiele("platsch");
+    return true;
   }
 
   // Schlitten-Stopp: jemand sitzt auf einem Schlitten (sl+) bzw. wurde runtergeschubst (sl-)
@@ -738,13 +800,24 @@ export class Welt {
     this.sendePosition(true, true);
   }
 
+  // Minispiel Eisscholle (von „bereit“ bis zum Ende): See = Wasser, Scholle in der Mitte, Steg bis „Los“
+  eisLage() {
+    const ms = this.app.stand?.minispiel;
+    if (!ms || ms.art !== "eis" || !["bereit", "countdown", "laeuft"].includes(ms.phase)) return null;
+    const laeuft = ms.phase === "laeuft";
+    const ich = this.app.ich;
+    return {
+      ms, laeuft, steg: !laeuft,
+      s: laeuft ? eisSchrumpf(ms.start, ms.ende, this.app.netz.jetzt()) : SCHOLLE,
+      dabei: ms.teilnehmer.includes(ich) && !ms.raus.includes(ich),
+      bruch: laeuft ? (this.app.netz.jetzt() - ms.start) / 1000 : -1,
+    };
+  }
+
   aufEis(x, y) {
     if (aufEisflaeche(x, y)) return true;
-    const ms = this.app.stand?.minispiel;
-    if (ms && ms.art === "eis" && (ms.phase === "laeuft" || ms.phase === "countdown")) {
-      const s = ms.phase === "laeuft" ? eisSchrumpf(ms.start, ms.ende, this.app.netz.jetzt()) : 1;
-      return aufSee(x, y, s);
-    }
+    const W = this.eisLage();
+    if (W) return aufSee(x, y, W.s);
     return aufSee(x, y, 1);
   }
 
@@ -914,6 +987,24 @@ export class Welt {
           this.sendePosition(true);
         }
       }
+    } else if (this.sinken != null) {
+      // Ins Wasser gefallen: untergehen, dann taucht man am Ufer wieder auf
+      f.vx = f.vy = 0; this.ziel = null; this.stoss.x = this.stoss.y = 0;
+      if (this.zeit - this.sinken > SINKEN) {
+        this.sinken = null;
+        const s0 = ORTE.see;
+        const w = Math.atan2(f.y - s0.y, f.x - s0.x);
+        let ufer = null;
+        for (let r = 1.1; r < 1.9 && !ufer; r += 0.05) {
+          const x = s0.x + Math.cos(w) * s0.rx * r, y = s0.y + Math.sin(w) * s0.ry * r;
+          if (frei(x, y)) ufer = { x, y };
+        }
+        ufer ||= { x: STEG.x + (Math.random() < 0.5 ? -14 : 14), y: STEG.y1 + 6 };
+        f.x = ufer.x; f.y = ufer.y;
+        this.effekte.push({ art: "platsch", x: f.x, y: f.y - 2, t: 0.6 });
+        this.gezogen = true;
+        this.sendePosition(true);
+      }
     } else if (this.sitzPlatz()) {
       // Auf dem Schlitten: festsitzen, bis jemand schubst
       const q = this.sitzPlatz();
@@ -928,14 +1019,23 @@ export class Welt {
       if (k.has("d") || k.has("ArrowRight")) ix += 1;
       if (k.has("w") || k.has("ArrowUp")) iy -= 1;
       if (k.has("s") || k.has("ArrowDown")) iy += 1;
+      const W = this.eisLage();
       if (!ix && !iy && this.ziel) {
-        const dx = this.ziel.x - f.x, dy = this.ziel.y - f.y, d = Math.hypot(dx, dy);
-        if (d < 2) this.ziel = null; else { ix = dx / d; iy = dy / d; }
+        // Eisscholle vor dem Start: wer auf die Scholle tippt, läuft über den Steg
+        let zl = this.ziel;
+        if (W && W.steg && aufSee(zl.x, zl.y, 1.02) && !aufSee(f.x, f.y, W.s)) {
+          if (!aufSteg(f.x, f.y)) zl = { x: STEG.x, y: STEG.y1 - 2 };
+          else if (!aufSee(zl.x, zl.y, W.s)) zl = { x: STEG.x, y: STEG.y0 };
+          else if (f.y > STEG.y0 + 3) zl = { x: STEG.x, y: STEG.y0 };
+        }
+        const dx = zl.x - f.x, dy = zl.y - f.y, d = Math.hypot(dx, dy);
+        if (d < 2) { if (zl === this.ziel) this.ziel = null; } else { ix = dx / d; iy = dy / d; }
       }
       const il = Math.hypot(ix, iy);
       if (il > 0) { ix /= il; iy /= il; }
       if (ix) this.blick = ix > 0 ? 1 : -1;
-      const eis = this.aufEis(f.x, f.y);
+      // vor „Los“ ist die Scholle griffig, damit man sich in Ruhe hinstellen kann
+      const eis = this.aufEis(f.x, f.y) && !(W && !W.laeuft && !aufEisflaeche(f.x, f.y));
       const eisSpiel = ms && ms.art === "eis" && ms.phase === "laeuft";
       let vx, vy;
       if (jetzt < this.dash.bis) {
@@ -959,7 +1059,13 @@ export class Welt {
       if (Math.hypot(this.stoss.x, this.stoss.y) < 4) this.stoss.x = this.stoss.y = 0;
       // Bewegen mit Kollision
       const nx = f.x + vx * dt, ny = f.y + vy * dt;
-      const geht = (x, y) => frei(x, y) || (eisSpiel && x > 6 && x < WELT.b - 6 && y > 14 && y < WELT.h - 4 && aufSee(x, y, 1.15));
+      const geht = (x, y) => {
+        if (!W) return frei(x, y);
+        if (!aufSee(x, y, 1.02)) return frei(x, y);
+        if (!W.dabei) return false; // wer raus ist oder zuschaut, bleibt an Land
+        if (W.laeuft) return x > 6 && x < WELT.b - 6 && y > 14 && y < WELT.h - 4; // ins Wasser rutschen geht
+        return aufSee(x, y, W.s) || aufSteg(x, y);
+      };
       let bewegt = false;
       if (geht(nx, ny)) { f.x = nx; f.y = ny; bewegt = true; }
       else if (geht(nx, f.y)) { f.x = nx; bewegt = true; vy = 0; }
@@ -986,15 +1092,9 @@ export class Welt {
         if (!aufSee(f.x, f.y, s)) {
           this.eisRausGesendet = ms.id;
           this.app.netz.sende({ t: "raus" });
-          this.effekte.push({ art: "platsch", x: f.x, y: f.y, t: 0 });
-          // ans Ufer
-          const s0 = ORTE.see;
-          const w = Math.atan2(f.y - s0.y, f.x - s0.x);
-          for (let r = 1.15; r < 1.8; r += 0.05) {
-            const x = s0.x + Math.cos(w) * s0.rx * r, y = s0.y + Math.sin(w) * s0.ry * r;
-            if (frei(x, y)) { f.x = x; f.y = y; break; }
-          }
-          this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0;
+          this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0; f.vx = f.vy = 0; this.ziel = null;
+          // im Wasser: erst untergehen, dann ans Ufer (an Land: nicht rechtzeitig auf der Scholle)
+          if (aufSee(f.x, f.y, 1.04)) { f.sinkt = this.zeit; this.sinken = this.zeit; }
           this.sendePosition(true);
         }
       }
@@ -1111,7 +1211,9 @@ export class Welt {
     if (laden) this.hud.nadel.style.left = `${(this.katKraft() * 100).toFixed(1)}%`;
     // Ansage in der Mitte: „Macht euch bereit“, „Stopp!“, „Musik!“
     let ansage = "";
-    if (ms && ms.phase === "bereit") {
+    if (ms && ms.phase === "bereit" && ms.art === "eis") {
+      ansage = `<p class="mono">Minispiel · Eisscholle</p><b>Ab auf die Scholle!</b><span class="dorf__ansage-zeile">Nur über den Steg</span><span class="dorf__ansage-regel">Bei „Los“ bricht der Steg weg. Wer dann nicht auf der Scholle ist oder ins Wasser fällt, ist raus.</span>`;
+    } else if (ms && ms.phase === "bereit") {
       ansage = `<p class="mono">Minispiel</p><b>${SPIELNAMEN[ms.art] || "Minispiel"}</b><span class="dorf__ansage-zeile">Macht euch bereit!</span><span class="dorf__ansage-regel">${SPIELREGELN[ms.art] || ""}</span><span class="mono dorf__ansage-klein">Gleich startet der Countdown.</span>`;
     } else if (ms?.art === "schlitten" && ms.phase === "laeuft") {
       const drin = ms.teilnehmer.includes(this.app.ich) && !ms.raus.includes(this.app.ich);
@@ -1123,7 +1225,7 @@ export class Welt {
       el.__html = ansage;
       el.innerHTML = ansage;
       el.hidden = !ansage;
-      el.className = `dorf__ansage${ms?.phase === "laeuft" ? " dorf__ansage--kurz" : ""}`;
+      el.className = `dorf__ansage${ms?.phase === "laeuft" || (ms?.art === "eis" && ms.phase === "bereit") ? " dorf__ansage--kurz" : ""}`;
       if (ansage) { void el.offsetWidth; el.classList.add("rein"); }
     }
   }
@@ -1158,9 +1260,9 @@ export class Welt {
     const jetzt = this.app.netz.jetzt();
     g.drawImage(this.boden, 0, 0);
     // See
-    const eisSpiel = ms && ms.art === "eis" && ms.phase !== "ende";
-    const schrumpf = eisSpiel && ms.phase === "laeuft" ? eisSchrumpf(ms.start, ms.ende, jetzt) : 1;
-    zeichneSee(g, schrumpf, eisSpiel && ms.phase === "laeuft", this.zeit);
+    const W = this.eisLage();
+    this.wJetzt = W;
+    zeichneSee(g, W, this.zeit);
     // Spuren
     for (const sp of this.spuren) {
       const alter = this.zeit - sp.t;
@@ -1412,8 +1514,10 @@ export class Welt {
     const Y = sitz ? Math.round((sitz.y + 2) * s + ty) - 4 * ps : Math.round((o.y + o.ky) * s + ty);
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
+    const sink = o.sinkt ? this.zeit - o.sinkt : 99;
+    const sinkt = sink < SINKEN && aufSee(o.x, o.y, 1.04);
     // Schatten
-    if (!sitz) {
+    if (!sitz && !sinkt) {
       g.fillStyle = this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8";
       g.fillRect(X - Math.round(3.5 * ps), Math.round((o.y + (o.hoehe || 0) + o.ky) * s + ty), 7 * ps, ps);
     }
@@ -1421,9 +1525,44 @@ export class Welt {
     const blinzeln = Math.floor(this.zeit * 1.7 + o.id.charCodeAt(0)) % 9 === 0 && (this.zeit * 1.7) % 1 < 0.15;
     const sp = avatarSprite(p.farbe, p.extra, frame, o.rechts, blinzeln);
     const ax = X - Math.round((SPRITE.ox + 4.5) * ps), ay = Y - (SPRITE.oy + 11) * ps;
+    // Eisscholle: ins Wasser gefallen → geht unter (Wasserlinie an den Füßen), Blasen steigen auf
+    if (sinkt) {
+      const a = Math.min(1, sink / (SINKEN * 0.75));
+      const linie = Y - ps;
+      g.save();
+      g.beginPath(); g.rect(ax - 4 * ps, ay - 12 * ps, (SPRITE.b + 8) * ps, linie - (ay - 12 * ps)); g.clip();
+      g.drawImage(sp, ax, ay + Math.round(a * a * (SPRITE.h + 1) * ps) + Math.round(Math.sin(sink * 18) * ps * (1 - a)), SPRITE.b * ps, SPRITE.h * ps);
+      g.restore();
+      const r = Math.round((2 + sink * 5) * ps);
+      g.globalAlpha = Math.max(0, 1 - sink / SINKEN);
+      g.strokeStyle = "#E9F5FA"; g.lineWidth = Math.max(1, Math.round(ps / 2));
+      g.beginPath(); g.ellipse(X, linie, r, Math.max(1, r * 0.4), 0, 0, Math.PI * 2); g.stroke();
+      g.globalAlpha = 1;
+      if (a > 0.6) {
+        g.fillStyle = "#E9F5FA";
+        for (let i = 0; i < 3; i++) {
+          const b = (sink * 1.6 + i * 0.33) % 1;
+          g.fillRect(X + Math.round((i - 1) * 2 * ps + Math.sin(sink * 9 + i) * ps), linie - Math.round(b * 9 * ps), ps, ps);
+        }
+      }
+      g.restore();
+      return;
+    }
     if (nass) g.globalAlpha = 0.55;
     g.drawImage(sp, ax, ay, SPRITE.b * ps, SPRITE.h * ps);
     g.globalAlpha = 1;
+    // Schlittschuhe auf der Scholle (nur im Eis-Minispiel)
+    const W = this.wJetzt;
+    if (W && !sitz && !nass && W.ms.teilnehmer.includes(o.id) && !W.ms.raus.includes(o.id) && aufSee(o.x, o.y, W.s) && !(o.hoehe > 1)) {
+      // Kufen unter beiden Füßen (Fußmitte bei 4 und 9 Kunstpixeln), vorne hochgebogen
+      for (const c of [4, 9]) {
+        g.fillStyle = "#3A4654";
+        g.fillRect(ax + (c - 2) * ps, Y, 4 * ps, ps);
+        g.fillRect(ax + (o.rechts ? c + 2 : c - 3) * ps, Y - ps, ps, ps);
+        g.fillStyle = "#C9D3DC";
+        g.fillRect(ax + (c - 1) * ps, Y, 2 * ps, Math.max(1, Math.round(ps / 3)));
+      }
+    }
     // Emote
     if (o.emote && o.emote.t < 2) {
       const hoch = Math.min(4, o.emote.t * 14);

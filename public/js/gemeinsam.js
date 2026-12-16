@@ -32,8 +32,13 @@ export const TEAMFARBEN = [
 
 export const TEAMNAMEN = ["Zimtsterne", "Lebkuchen", "Glühwein", "Spekulatius", "Vanillekipferl", "Marzipan"];
 
-// Avatar-Farben = Indizes in PALETTE
-export const AVATARFARBEN = [4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 2, 3];
+// Farben der Figuren: 0–15 wie PALETTE (gespeicherte Nummern bleiben gültig), ab 16 nur für Figuren
+export const AVATARPALETTE = [
+  ...PALETTE,
+  "#FF7A5C", "#B5D936", "#1FB3A6", "#93D9BC", "#24346F", "#B993E8", "#6E7D36", "#F6B3CE", "#4BA3E3", "#7A2E68",
+];
+// Auswahl im Reiter „Ich“ (nach Farbton sortiert); jede Person bekommt möglichst eine eigene
+export const AVATARFARBEN = [4, 16, 7, 8, 17, 22, 9, 10, 19, 18, 11, 24, 12, 20, 13, 21, 25, 5, 6, 23, 15, 14, 2, 1, 3];
 
 export const EXTRAS = [
   { id: "keins", name: "Nichts" },
@@ -111,9 +116,16 @@ export function aufSee(x, y, schrumpf = 1) {
   return dx * dx + dy * dy <= 1;
 }
 
+// Minispiel Eisscholle: Der See ist offenes Wasser, in der Mitte eine Scholle (Anteil am See), die schmilzt.
+// Hinauf kommt man nur über den Steg; bei „Los“ bricht er weg.
+export const SCHOLLE = 0.7;
+export const STEG = { x: 316, halb: 4, y0: 86, y1: 112 };
+export function aufSteg(x, y) {
+  return Math.abs(x - STEG.x) <= STEG.halb && y >= STEG.y0 && y <= STEG.y1;
+}
 export function eisSchrumpf(start, ende, jetzt) {
   const anteil = Math.min(1, Math.max(0, (jetzt - start) / Math.max(1, ende - start)));
-  return 1 - 0.68 * anteil;
+  return SCHOLLE - (SCHOLLE - 0.3) * anteil;
 }
 
 export function frei(x, y, r = AVATAR.r) {

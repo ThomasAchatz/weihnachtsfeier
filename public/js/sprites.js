@@ -1,5 +1,5 @@
 // Pixel-Figuren: Avatare mit Zubehör, kleine Symbole. Alles von Hand gesetzt, keine Bilddateien.
-import { PALETTE } from "./gemeinsam.js";
+import { PALETTE, AVATARPALETTE } from "./gemeinsam.js";
 
 export const TINTE = "#1E1C1A";
 export const PAPIER = "#F4EFE6";
@@ -52,7 +52,7 @@ export function avatarSprite(farbe, extra, frame = 0, rechts = true, blinzeln = 
   const key = `${farbe}|${extra}|${frame}|${rechts}|${blinzeln}`;
   let c = cache.get(key);
   if (c) return c;
-  c = baueFigur(PALETTE[farbe] || PALETTE[4], farbe === 3, [ZUBEHOER[extra]], frame, rechts, blinzeln);
+  c = baueFigur(AVATARPALETTE[farbe] || PALETTE[4], farbe === 3, [ZUBEHOER[extra]], frame, rechts, blinzeln);
   cache.set(key, c);
   return c;
 }

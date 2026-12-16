@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { VORLAGE } from "./vorlage.js";
 import {
-  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, EXTRAS, EMOTES,
+  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, AVATARPALETTE, EXTRAS, EMOTES, SCHOLLE, STEG,
   ORTE, WELT, aufSee, frei, zufallsplatz, aehnlich, TEMPO, eisSchrumpf, SCHLITTEN, BS, bsAuswertung, DAUER,
 } from "../public/js/gemeinsam.js";
 
@@ -116,6 +116,29 @@ export class Feier extends DurableObject {
     this.nr = nr || Object.values(this.leute).reduce((m, p) => Math.max(m, p.nr || 0), 0);
     this.bots = new Map();
     for (const p of Object.values(this.leute)) if (p.bot) this.botStarten(p.id);
+    this.farbenEntdoppeln();
+  }
+
+  // Jede (echte) Person möglichst mit eigener Farbe
+  freieFarbe(ausser = null) {
+    const n = new Map(AVATARFARBEN.map((f) => [f, 0]));
+    for (const p of Object.values(this.leute)) if (!p.bot && p.id !== ausser && n.has(p.farbe)) n.set(p.farbe, n.get(p.farbe) + 1);
+    const min = Math.min(...n.values());
+    const frei = AVATARFARBEN.filter((f) => n.get(f) === min);
+    return frei[Math.floor(Math.random() * frei.length)];
+  }
+  farbenEntdoppeln() {
+    const gesehen = new Set();
+    let geaendert = false;
+    const liste = Object.values(this.leute).filter((p) => !p.bot).sort((a, b) => (b.token ? 1 : 0) - (a.token ? 1 : 0) || a.nr - b.nr);
+    for (const p of liste) {
+      if (gesehen.has(p.farbe) || !AVATARFARBEN.includes(p.farbe)) {
+        const frei = AVATARFARBEN.filter((f) => !gesehen.has(f) && !liste.some((q) => q !== p && q.farbe === f));
+        if (frei.length) { p.farbe = frei[Math.floor(Math.random() * frei.length)]; geaendert = true; }
+      }
+      gesehen.add(p.farbe);
+    }
+    if (geaendert) this.speichereLeute();
   }
 
   // Gespeicherte Inhalte auf den neuen Ablauf bringen (Auslosung vor Black Stories),
@@ -252,7 +275,7 @@ export class Feier extends DurableObject {
   neuePerson(name, bot = false) {
     const id = zufallsId(8);
     this.nr += 1;
-    const farbe = AVATARFARBEN[Math.floor(Math.random() * AVATARFARBEN.length)];
+    const farbe = bot ? AVATARFARBEN[Math.floor(Math.random() * AVATARFARBEN.length)] : this.freieFarbe();
     const extras = ["muetze", "geweih", "elfe", "schal", "krone", "stern"];
     this.leute[id] = { id, nr: this.nr, name, farbe, extra: extras[Math.floor(Math.random() * extras.length)], token: null, bot, neu: !bot };
     return this.leute[id];
@@ -483,9 +506,16 @@ export class Feier extends DurableObject {
         return;
       }
       case "av": {
-        const farbe = Math.floor(zahl(m.farbe, 0, 15, person.farbe));
+        const farbe = Math.floor(zahl(m.farbe, 0, AVATARPALETTE.length - 1, person.farbe));
         const extra = EXTRAS.some((e) => e.id === m.extra) ? m.extra : person.extra;
-        person.farbe = AVATARFARBEN.includes(farbe) ? farbe : person.farbe;
+        if (AVATARFARBEN.includes(farbe) && farbe !== person.farbe) {
+          // schon vergeben? Wer schon da ist, behält sie; wer noch nicht da ist, bekommt eine andere
+          const andere = Object.values(this.leute).filter((p) => !p.bot && p.id !== pid && p.farbe === farbe);
+          if (!andere.some((p) => p.token)) {
+            person.farbe = farbe;
+            for (const p of andere) p.farbe = this.freieFarbe(p.id);
+          }
+        }
         person.extra = extra;
         person.neu = false;
         this.speichereLeute();
@@ -978,14 +1008,26 @@ export class Feier extends DurableObject {
     this.planeAlarm();
   }
 
-  aufStartplaetze(ms) {
+  aufStartplaetze(ms, nur = null) {
     const tp = [];
     if (ms.art === "eis") {
+      // Menschen ans Ufer vor den Steg (hinauf müssen sie selbst), Testgäste gleich auf die Scholle
       const see = ORTE.see;
-      ms.teilnehmer.forEach((pid, i) => {
-        const w = (i / ms.teilnehmer.length) * Math.PI * 2 + Math.random() * 0.3;
-        const r = 0.35 + Math.random() * 0.35;
-        tp.push([pid, Math.round(see.x + Math.cos(w) * see.rx * r), Math.round(see.y + Math.sin(w) * see.ry * r)]);
+      const plaetze = [];
+      for (let y = STEG.y1 + 4; y <= STEG.y1 + 30; y += 6) {
+        for (let x = STEG.x - 50; x <= STEG.x + 50; x += 8) if (frei(x, y, 5) && !aufSee(x, y, 1.08)) plaetze.push([x, y]);
+      }
+      plaetze.sort((a, b) => Math.hypot(a[0] - STEG.x, (a[1] - STEG.y1) * 1.5) - Math.hypot(b[0] - STEG.x, (b[1] - STEG.y1) * 1.5));
+      let k = 0;
+      (nur || ms.teilnehmer).forEach((pid, i) => {
+        if (this.bots.has(pid)) {
+          const w = (i / ms.teilnehmer.length) * Math.PI * 2 + Math.random() * 0.3;
+          const r = (0.3 + Math.random() * 0.3) * SCHOLLE;
+          tp.push([pid, Math.round(see.x + Math.cos(w) * see.rx * r), Math.round(see.y + Math.sin(w) * see.ry * r)]);
+        } else {
+          const p = plaetze[k++ % Math.max(1, plaetze.length)] || [STEG.x, STEG.y1 + 8];
+          tp.push([pid, p[0] + (k > plaetze.length ? 3 : 0), p[1]]);
+        }
       });
     } else if (ms.art === "schlitten") {
       // im Kreis um den Baum
@@ -1013,11 +1055,14 @@ export class Feier extends DurableObject {
     if (!ms || ms.phase !== "bereit") throw new Error("Es wartet kein Minispiel auf den Start.");
     const jetzt = Date.now();
     // wer inzwischen dazugekommen ist, spielt mit
-    for (const pid of this.online()) if (!ms.teilnehmer.includes(pid)) ms.teilnehmer.push(pid);
+    const neu = [];
+    for (const pid of this.online()) if (!ms.teilnehmer.includes(pid)) { ms.teilnehmer.push(pid); neu.push(pid); }
     ms.phase = "countdown";
     ms.start = jetzt + 4000;
     ms.ende = ms.art === "schlitten" ? ms.start + 20 * 60 * 1000 : ms.start + (ms.dauer || 60) * 1000;
-    this.aufStartplaetze(ms);
+    // Eisscholle: wer schon über den Steg gelaufen ist, bleibt, wo er ist
+    if (ms.art === "eis") this.aufStartplaetze(ms, [...neu, ...ms.teilnehmer.filter((p) => this.bots.has(p) && !neu.includes(p))]);
+    else this.aufStartplaetze(ms);
     this.anAlle({ t: "fx", art: "folgen", ziel: "dorf", leise: true });
     this.geaendert();
     this.planeAlarm();
@@ -1257,6 +1302,7 @@ export class Feier extends DurableObject {
         this.geaendert();
       }
       let ziel = b.ziel;
+      if (ms && ms.art === "eis" && (ms.phase === "bereit" || ms.phase === "countdown") && ms.teilnehmer.includes(id)) { b.ziel = null; b.vx = b.vy = 0; continue; }
       if (ms && ms.phase === "laeuft" && ms.art === "geschenke" && ms.geschenke.length) {
         let best = null, bd = 1e9;
         for (const g of ms.geschenke) { const d = Math.hypot(g.x - b.x, g.y - b.y); if (d < bd) { bd = d; best = g; } }
