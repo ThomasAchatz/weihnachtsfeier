@@ -90,6 +90,8 @@ const KLAENGE = {
   piep: (c) => ton(c, { f: 880, typ: "square", dauer: 0.08, laut: 0.1 }),
   los: (c) => ton(c, { f: 1320, typ: "square", dauer: 0.3, laut: 0.12 }),
   pixel: (c) => ton(c, { f: 1500 + Math.random() * 400, typ: "triangle", dauer: 0.04, laut: 0.08 }),
+  klopf: (c) => { [0, 0.2].forEach((ab) => { ton(c, { f: 150, f2: 60, typ: "sine", ab, dauer: 0.1, laut: 0.6 }); rauschen(c, { ab, dauer: 0.04, laut: 0.35, filter: 1200, q: 0.8 }); }); },
+  tuer: (c) => { ton(c, { f: 190, f2: 120, typ: "sawtooth", dauer: 0.7, laut: 0.04 }); ton(c, { f: 260, f2: 150, typ: "square", ab: 0.1, dauer: 0.5, laut: 0.025 }); rauschen(c, { ab: 0.45, dauer: 0.7, laut: 0.12, filter: 600, f2: 2400, q: 0.7 }); },
   prost: (c) => { ton(c, { f: 2093, typ: "sine", dauer: 0.5, laut: 0.12, attack: 0.001 }); ton(c, { f: 2637, typ: "sine", ab: 0.03, dauer: 0.45, laut: 0.08, attack: 0.001 }); },
   emote: (c) => ton(c, { f: 740, f2: 990, typ: "triangle", dauer: 0.1, laut: 0.08 }),
   stifte: (c) => { ton(c, { f: 880, typ: "square", dauer: 0.12, laut: 0.12 }); ton(c, { f: 440, typ: "square", ab: 0.14, dauer: 0.3, laut: 0.12 }); },

@@ -1177,3 +1177,62 @@ a.tm-raum__link:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 
 .gw .daumen { margin-top: 4px; }
 .gw .daumen { gap: 6px; flex-wrap: nowrap; }
 .gw .daumen__k { width: calc(20% - 5px); min-width: 0; }
+
+/* ── Tür: Vor dem Einlass warten alle draußen ─────────────────── */
+.tuer { position: fixed; inset: 0; z-index: 8600; overflow: auto; display: grid; place-items: center; padding: 28px 16px 40px; color: var(--papier);
+  background: radial-gradient(ellipse at 50% 115%, #34405c 0, var(--nacht) 62%); transition: opacity .7s var(--sanft); }
+.tuer::before { content: ""; position: fixed; inset: 0; pointer-events: none; opacity: .55;
+  background-image: radial-gradient(2px 2px at 12% 18%, #fff 50%, transparent 51%), radial-gradient(2px 2px at 78% 12%, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 30% 64%, #fff 50%, transparent 51%), radial-gradient(3px 3px at 88% 52%, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 55% 30%, #fff 50%, transparent 51%), radial-gradient(3px 3px at 8% 82%, #fff 50%, transparent 51%),
+    radial-gradient(2px 2px at 66% 86%, #fff 50%, transparent 51%), radial-gradient(2px 2px at 42% 8%, #fff 50%, transparent 51%);
+  background-size: 260px 260px; animation: tuer-schnee 14s linear infinite; }
+@keyframes tuer-schnee { to { background-position: 30px 260px; } }
+.tuer__inhalt { position: relative; display: grid; justify-items: center; gap: 12px; width: 100%; max-width: 560px; text-align: center; }
+.tuer__oben { color: var(--gelb); margin: 0; }
+.tuer__titel { margin: 0; font: 800 clamp(48px, 9vw, 84px)/.9 var(--display); font-variation-settings: "wdth" 75, "opsz" 96; letter-spacing: -.035em; }
+.tuer__text { margin: 0; font-size: 18px; line-height: 1.4; max-width: 34ch; }
+.tuer__haus { position: relative; width: min(250px, 62vw); aspect-ratio: 4 / 5; margin: 26px 0 14px; padding: 0; border: 0; cursor: pointer; transition: transform .7s var(--sanft);
+  background-color: #7A3A28;
+  background-image: repeating-linear-gradient(0deg, transparent 0 15px, #5B2A1D 15px 17px), repeating-linear-gradient(90deg, transparent 0 30px, #5B2A1D 30px 32px);
+  box-shadow: 0 0 0 3px var(--tinte), 8px 8px 0 var(--tinte); }
+.tuer__haus:focus-visible { outline: 3px solid var(--gelb); outline-offset: 8px; }
+.tuer__haus::after { content: ""; position: absolute; left: -26px; right: -26px; bottom: -14px; height: 18px; background: #F4F1EA; border-radius: 10px 14px 0 0; box-shadow: 0 3px 0 var(--tinte); }
+.tuer__dach { position: absolute; left: -12px; right: -12px; top: -16px; height: 24px; background: #F4F1EA; border: 3px solid var(--tinte); border-radius: 14px 18px 10px 12px; }
+.tuer__rahmen { position: absolute; left: 50%; bottom: 0; width: 54%; height: 74%; transform: translateX(-50%); background: var(--tinte); perspective: 700px; }
+.tuer__drinnen { position: absolute; inset: 6px 6px 0; display: grid; place-items: center; overflow: hidden;
+  background: radial-gradient(circle at 50% 62%, #FFF6D2 0, var(--gelb) 48%, #E3901C 100%); }
+.tuer__drinnen span { font: 800 26px/1 var(--display); font-variation-settings: "wdth" 75; color: var(--tinte); transform: rotate(-6deg); }
+.tuer__blatt { position: absolute; inset: 6px 6px 0; transform-origin: left center; transition: transform 1.3s cubic-bezier(.55, 0, .2, 1), filter 1.3s;
+  background: var(--rot); box-shadow: inset 0 0 0 3px var(--rot-dunkel), inset 10px 0 0 #0001; }
+.tuer__blatt::before, .tuer__blatt::after { content: ""; position: absolute; left: 14%; right: 14%; border: 3px solid var(--rot-dunkel); }
+.tuer__blatt::before { top: 30%; height: 0; border-width: 0; }
+.tuer__blatt::after { bottom: 7%; height: 26%; }
+.tuer__fenster { position: absolute; top: 7%; left: 22%; right: 22%; height: 15%; background: var(--gelb); border: 3px solid var(--tinte); border-radius: 40px 40px 0 0; box-shadow: 0 0 14px #F7C51E99; }
+.tuer__kranz { position: absolute; top: 31%; left: 50%; width: 46%; aspect-ratio: 1; transform: translateX(-50%); border-radius: 50%; border: 9px dotted var(--gruen); outline: 4px solid var(--tanne); outline-offset: -6px; }
+.tuer__kranz::after { content: ""; position: absolute; left: 50%; bottom: -12px; width: 16px; height: 12px; transform: translateX(-50%); background: var(--gelb); border: 2px solid var(--tinte); border-radius: 3px; }
+.tuer__knauf { position: absolute; right: 10%; top: 60%; width: 11px; height: 11px; border-radius: 50%; background: var(--gelb); border: 2px solid var(--tinte); }
+.tuer__licht { position: absolute; left: 50%; bottom: -3px; width: 50%; height: 5px; transform: translateX(-50%); background: var(--gelb); box-shadow: 0 0 18px 6px #F7C51E77; animation: tuer-licht 2.6s ease-in-out infinite; }
+@keyframes tuer-licht { 50% { opacity: .55; } }
+.tuer__blase { position: absolute; top: 34%; right: -6px; transform: translateX(55%) rotate(6deg) scale(.6); opacity: 0; pointer-events: none; white-space: nowrap;
+  padding: 7px 10px; background: var(--papier); color: var(--tinte); border: 2px solid var(--tinte); box-shadow: 3px 3px 0 var(--rot); font: 14px/1 var(--mono); text-transform: uppercase; }
+.tuer__blase.is-klopf { animation: tuer-blase 1.6s var(--sanft); }
+@keyframes tuer-blase { 0% { opacity: 0; transform: translateX(55%) rotate(6deg) scale(.6); } 12%, 75% { opacity: 1; transform: translateX(55%) rotate(6deg) scale(1); } 100% { opacity: 0; transform: translateX(55%) rotate(6deg) scale(1); } }
+.tuer__blatt.is-klopf { animation: tuer-klopf .5s linear; }
+@keyframes tuer-klopf { 0%, 100% { transform: none; } 10% { transform: translateX(-2px) rotate(-.5deg); } 22% { transform: translateX(2px); } 40% { transform: none; } 52% { transform: translateX(-2px) rotate(.5deg); } 64% { transform: translateX(2px); } }
+.tuer__zahl { margin: 4px 0 0; color: var(--gelb); }
+.tuer__leute { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.tuer__leute li { padding: 5px 8px; border: 1.5px solid #FFFFFF55; font: 13px/1 var(--mono); text-transform: uppercase; }
+.tuer__klein { margin: 6px 0 0; font-size: 14px; line-height: 1.45; opacity: .75; max-width: 42ch; }
+.tuer.is-auf .tuer__blatt { transform: rotateY(-108deg); filter: brightness(.7); animation: none; }
+.tuer.is-auf .tuer__licht { box-shadow: 0 0 40px 18px #F7C51EAA; }
+.tuer.is-auf .tuer__titel { color: var(--gelb); }
+.tuer.is-weg { opacity: 0; pointer-events: none; }
+.tuer.is-weg .tuer__haus { transform: scale(2.4); }
+@media (prefers-reduced-motion: reduce) {
+  .tuer::before, .tuer__licht, .tuer__blatt.is-klopf { animation: none; }
+  .tuer__blatt, .tuer__haus { transition: none; }
+}
+
+.rp .tuerliste, .tuerliste { list-style: none; margin: 6px 0 10px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.rp .tuerliste li, .tuerliste li { padding: 4px 8px; border: 1.5px solid currentColor; font: 12px/1 var(--mono); text-transform: uppercase; }

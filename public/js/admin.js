@@ -126,6 +126,9 @@ function verbinde() {
       for (const id of vorher) if (!jetztOnline.has(id) && R.leute.has(id)) protokoll(`${nameVon(id)} ist weg`, "weg");
     }
     R.online = jetztOnline;
+    const draussen = new Set((m.draussen || []).map((p) => p.id));
+    if (R.draussenVorher) for (const p of m.draussen || []) if (!R.draussenVorher.has(p.id)) protokoll(`${p.name} klopft an`, "da");
+    R.draussenVorher = draussen;
     // Wird ein anderer Programmpunkt live (z. B. über „Weiter“), springt die Steuerung mit – samt Kopf mit allen Knöpfen.
     if (R.letztesAktiv !== undefined && m.s.aktiv && m.s.aktiv !== R.letztesAktiv && R.wahl !== m.s.aktiv) {
       R.wahl = m.s.aktiv; merk("rg-wahl", m.s.aktiv); R.nachOben = true;
@@ -1315,7 +1318,19 @@ function rechtsBloecke() {
   const gw = R.s.gw?.ch;
   const gwWerte = gw ? Object.values(gw.bw || {}) : [];
   const gwSchnitt = gwWerte.length ? (gwWerte.reduce((x, y) => x + y, 0) / gwWerte.length).toFixed(1).replace(".", ",") : "–";
+  const draussen = R.a.draussen || [];
+  const tuerOffen = !!R.s.tuerOffen;
   return [
+    {
+      id: "tuer", klasse: `rp ${draussen.length && !tuerOffen ? "rp--wichtig" : ""}`,
+      html: `<p class="rp__kopf mono">Einlass · Tür ${tuerOffen ? "offen" : "zu"}</p>
+        ${draussen.length ? `<p><b>${draussen.length}</b> ${draussen.length === 1 ? "wartet" : "warten"} vor der Tür</p><ul class="tuerliste">${draussen.map((p) => `<li>${esc(p.name)}</li>`).join("")}</ul>` : `<p class="rp__hilfe">Gerade wartet niemand vor der Tür.</p>`}
+        <div class="reihe">
+          ${tuerOffen ? "" : `<button class="knopf knopf--gelb" ${X({ a: "einlassen" })} ${draussen.length ? "" : "disabled"}>Alle einlassen${draussen.length ? ` (${draussen.length})` : ""}</button>`}
+          <button class="knopf knopf--dunkel" ${X({ a: "tuer", offen: !tuerOffen })}>${tuerOffen ? "Tür wieder schließen" : "Tür offen lassen"}</button>
+        </div>
+        <p class="rp__hilfe">${tuerOffen ? "Wer jetzt kommt, ist sofort drin. Schließen gilt nur für neue Gäste." : "Wer sich anmeldet, klopft an und sieht nichts vom Abend, bis du alle gemeinsam einlässt. Für Nachzügler später: „Tür offen lassen“."}</p>`,
+    },
     gw ? {
       id: "gw", klasse: `rp ${gw.offen ? "rp--wichtig" : ""}`,
       html: `<p class="rp__kopf mono">Glühwein-Challenge · nur für den Vibe</p>

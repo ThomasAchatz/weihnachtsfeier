@@ -48,6 +48,7 @@ async function start() {
 
 // ── Eintrittskarte ─────────────────────────────────────────
 async function zeigeEinlass(hinweis = "") {
+  $("#tuer")?.remove();
   $("#app").hidden = true;
   const box = $("#einlass");
   box.hidden = false;
@@ -180,10 +181,73 @@ async function beitreten(wer, uebernehmen = false) {
       spiele("stempel");
       await new Promise((ok) => setTimeout(ok, 900));
     }
+    if (r.draussen) tuerZeigen({ zu: true, name: r.name });
     starteApp(r.token, { neu: !speicher("wf-avatar"), insDorf: true });
   } catch (e) {
     meldung(e.message || "Das hat nicht geklappt.");
   }
+}
+
+// ── Tür: Erst wenn die Spielleitung alle gemeinsam einlässt, geht es rein ──
+function tuerZeigen(m = {}) {
+  if (BEAMER) return;
+  let el = $("#tuer");
+  if (m.auf) { if (el) tuerAuf(el); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "tuer";
+    el.className = "tuer";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-label", "Vor der Tür");
+    el.innerHTML = `
+      <div class="tuer__inhalt">
+        <p class="mono tuer__oben">Einlass</p>
+        <h1 class="tuer__titel">Klopf, klopf!</h1>
+        <p class="tuer__text" data-tuer-text></p>
+        <button class="tuer__haus" type="button" data-klopf aria-label="Noch mal anklopfen">
+          <span class="tuer__dach" aria-hidden="true"></span>
+          <span class="tuer__rahmen" aria-hidden="true">
+            <span class="tuer__drinnen"><span>Herein!</span></span>
+            <span class="tuer__blatt"><span class="tuer__fenster"></span><span class="tuer__kranz"></span><span class="tuer__knauf"></span></span>
+          </span>
+          <span class="tuer__licht" aria-hidden="true"></span>
+          <span class="tuer__blase" data-blase aria-hidden="true">Klopf, klopf!</span>
+        </button>
+        <p class="mono tuer__zahl" data-tuer-zahl></p>
+        <ul class="tuer__leute" data-tuer-leute></ul>
+        <p class="tuer__klein">Die Spielleitung lässt alle gemeinsam rein – damit niemand einen Vorsprung hat. Lass dieses Fenster einfach offen. Klopfen darfst du trotzdem.</p>
+      </div>`;
+    document.body.append(el);
+    $("[data-klopf]", el).addEventListener("click", () => { entsperren(); klopfen(el); });
+    setTimeout(() => klopfen(el), 300);
+  }
+  if (m.name) app.tuerName = m.name;
+  const vorname = (app.tuerName || "").split(" ")[0];
+  $("[data-tuer-text]", el).textContent = `${vorname ? vorname + ", du" : "Du"} stehst vor der Tür. Gleich geht sie auf – für alle gleichzeitig.`;
+  if (m.warten) {
+    const n = m.warten.length;
+    $("[data-tuer-zahl]", el).textContent = n > 1 ? `Vor der Tür warten ${n}` : "Gerade wartest nur du";
+    $("[data-tuer-leute]", el).innerHTML = n > 1 ? m.warten.map((x) => `<li>${esc(x)}</li>`).join("") : "";
+  }
+}
+
+function klopfen(el) {
+  if (el.classList.contains("is-auf")) return;
+  spiele("klopf");
+  const blatt = $(".tuer__blatt", el), blase = $("[data-blase]", el);
+  for (const x of [blatt, blase]) { x.classList.remove("is-klopf"); void x.offsetWidth; x.classList.add("is-klopf"); }
+}
+
+function tuerAuf(el) {
+  if (el.classList.contains("is-auf")) return;
+  el.classList.add("is-auf");
+  $(".tuer__titel", el).textContent = "Herein!";
+  $("[data-tuer-text]", el).textContent = "Die Tür ist auf – alle kommen gemeinsam rein.";
+  spiele("tuer");
+  setTimeout(() => spiele("glocke"), 900);
+  setTimeout(() => el.classList.add("is-weg"), 1700);
+  setTimeout(() => el.remove(), 2400);
 }
 
 // ── App ───────────────────────────────────────────────────
@@ -314,6 +378,7 @@ function verbindeEreignisse(n) {
     speicher("wf-token", null);
     zeigeEinlass(code === 4003 ? "Die Spielleitung hat die Gästeliste geändert. Bitte melde dich neu an." : "");
   });
+  n.on("tuer", (m) => tuerZeigen(m));
   n.on("stand", (m) => standNeu(m));
   n.on("pos", (m) => app.welt.setzePositionen(m.l));
   n.on("m", (m) => app.welt.bewegung(m));

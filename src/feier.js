@@ -67,6 +67,7 @@ function neuerStand() {
     finale: { stufe: 0 },
     statistik: {},
     beitretenOffen: true,
+    tuerOffen: false,
     bsModus: "karten",
     karten: { liste: [], runden: [], aktiv: null, aufgedeckt: false },
     weltreise: {},
@@ -267,9 +268,9 @@ export class Feier extends DurableObject {
     const alt = person.token;
     person.token = zufallsId(24);
     await this.speichereLeute();
-    if (alt) for (const ws of this.sockets()) if (this.info(ws).pid === person.id) { try { ws.close(4002, "Anderes Gerät"); } catch {} }
+    if (alt) for (const ws of this.sockets()) { const i = this.info(ws); if (i.pid === person.id || i.wpid === person.id) { try { ws.close(4002, "Anderes Gerät"); } catch {} } }
     this.geaendert();
-    return json({ token: person.token, id: person.id, name: person.name });
+    return json({ token: person.token, id: person.id, name: person.name, draussen: !this.s.tuerOffen && !person.drin });
   }
 
   neuePerson(name, bot = false) {
@@ -309,6 +310,11 @@ export class Feier extends DurableObject {
     if (admin) {
       server.serializeAttachment({ admin: false, wartet: true });
       this.sende(server, { t: "login?" });
+    } else if (!this.s.tuerOffen && !person.drin) {
+      // Vor der Tür: keine Daten vom Abend, bis die Spielleitung alle gemeinsam einlässt.
+      server.serializeAttachment({ draussen: true, wpid: person.id });
+      this.tuerInfo();
+      this.geaendert();
     } else {
       const start = this.position(person.id) || this.startplatz(person.id);
       server.serializeAttachment({ ok: true, pid: person.id, x: start.x, y: start.y, vx: 0, vy: 0 });
@@ -384,11 +390,63 @@ export class Feier extends DurableObject {
     return l;
   }
 
+  // ── Tür: Wer noch nicht eingelassen ist, wartet draußen ──
+  draussen() {
+    const m = new Map();
+    for (const ws of this.sockets()) { const i = this.info(ws); if (i.draussen && this.leute[i.wpid]) m.set(i.wpid, this.leute[i.wpid].name); }
+    return m;
+  }
+  tuerInfo() {
+    const warten = [...this.draussen().values()].sort((a, b) => a.localeCompare(b, "de"));
+    for (const ws of this.sockets()) {
+      const i = this.info(ws);
+      if (i.draussen && this.leute[i.wpid]) this.sende(ws, { t: "tuer", zu: true, name: this.leute[i.wpid].name, warten });
+    }
+  }
+  einlassen() {
+    let n = 0;
+    const neu = [];
+    for (const ws of this.sockets()) {
+      const i = this.info(ws);
+      if (!i.draussen) continue;
+      const person = this.leute[i.wpid];
+      if (!person) { try { ws.close(4003, "Entfernt"); } catch {} continue; }
+      if (!person.drin) n += 1;
+      person.drin = true;
+      const start = this.position(person.id) || this.startplatz(person.id);
+      ws.serializeAttachment({ ok: true, pid: person.id, x: start.x, y: start.y, vx: 0, vy: 0 });
+      neu.push(ws);
+    }
+    const pos = { t: "pos", l: this.positionen() };
+    const lw = { t: "lw", ...this.leinwandDaten() };
+    for (const ws of neu) {
+      const i = this.info(ws);
+      this.sende(ws, { t: "tuer", auf: true });
+      this.sende(ws, this.standFuer(i.pid));
+      this.sende(ws, pos);
+      this.sende(ws, lw);
+    }
+    // Die schon drin sind, sehen die Neuen sofort.
+    const t = JSON.stringify(pos);
+    for (const ws of this.sockets()) if (!neu.includes(ws) && this.info(ws).ok) this.sende(ws, t);
+    return n;
+  }
+  alleRaus() {
+    for (const p of Object.values(this.leute)) delete p.drin;
+    for (const ws of this.sockets()) {
+      const i = this.info(ws);
+      if (i.pid && !i.admin && !i.zuschauer && this.leute[i.pid]) ws.serializeAttachment({ draussen: true, wpid: i.pid });
+    }
+    this.tuerInfo();
+    this.anAlle({ t: "pos", l: this.positionen() });
+  }
+
   async webSocketClose(ws) { this.verbindungWeg(ws); }
   async webSocketError(ws) { this.verbindungWeg(ws); }
   verbindungWeg(ws) {
     const i = this.info(ws);
     try { ws.serializeAttachment({}); } catch {}
+    if (i.draussen) { this.tuerInfo(); this.geaendert(); return; }
     if (i.pid) {
       const nochDa = this.sockets().some((w) => w !== ws && this.info(w).pid === i.pid);
       if (!nochDa) { this.anAlle({ t: "weg", p: i.pid }); this.geaendert(); }
@@ -427,6 +485,7 @@ export class Feier extends DurableObject {
       try { await this.adminAktion(m, ws); } catch (e) { this.sende(ws, { t: "fehler", text: e.message || "Das hat nicht geklappt." }); }
       return;
     }
+    if (info.draussen) return;
     if (!info.pid || !this.leute[info.pid]) return;
     this.spielerNachricht(ws, info, m, jetzt);
   }
@@ -956,6 +1015,7 @@ export class Feier extends DurableObject {
       leute: Object.values(this.leute).map((p) => ({ id: p.id, nr: p.nr, name: p.name, farbe: p.farbe, extra: p.extra, bot: p.bot || false, dabei: !!p.token, online: online.has(p.id) })),
       punkte: this.punkteTeams(true), punkteSichtbar: this.punkteTeams(false),
       zaehler: this.zaehler, finale: this.finaleDaten(),
+      draussen: [...this.draussen()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "de")),
       pixel: this.ctx.storage.sql.exec("SELECT COUNT(*) AS n FROM pixel").one().n,
     };
   }
@@ -1811,7 +1871,7 @@ export class Feier extends DurableObject {
       case "gastLoeschen": {
         const p = this.leute[m.p];
         if (!p) return;
-        for (const w of this.sockets()) if (this.info(w).pid === p.id) { try { w.close(4003, "Entfernt"); } catch {} }
+        for (const w of this.sockets()) { const i = this.info(w); if (i.pid === p.id || i.wpid === p.id) { try { w.close(4003, "Entfernt"); } catch {} } }
         for (const t of s.teams) t.mitglieder = t.mitglieder.filter((x) => x !== p.id);
         delete this.leute[p.id];
         this.bots.delete(p.id);
@@ -1823,7 +1883,7 @@ export class Feier extends DurableObject {
         const p = this.leute[m.p];
         if (!p) return;
         p.token = null;
-        for (const w of this.sockets()) if (this.info(w).pid === p.id) { try { w.close(4002, "Abgemeldet"); } catch {} }
+        for (const w of this.sockets()) { const i = this.info(w); if (i.pid === p.id || i.wpid === p.id) { try { w.close(4002, "Abgemeldet"); } catch {} } }
         await this.speichereLeute();
         break;
       }
@@ -1868,6 +1928,17 @@ export class Feier extends DurableObject {
         break;
       }
       case "gwWeg": { if (s.gw) s.gw.ch = null; break; }
+      case "einlassen": {
+        const n = this.einlassen();
+        await this.speichereLeute();
+        this.sende(ws, { t: "info", text: n ? `Tür auf – ${n} ${n === 1 ? "Gast kommt" : "Gäste kommen"} rein.` : "Gerade wartet niemand vor der Tür." });
+        break;
+      }
+      case "tuer": {
+        s.tuerOffen = !!m.offen;
+        if (s.tuerOffen) { this.einlassen(); await this.speichereLeute(); }
+        break;
+      }
       case "zuruecksetzen": {
         if (m.was === "abend" || m.was === "alles") {
           for (const c of s.karten?.liste || []) this.loescheMedium(c.id);
@@ -1875,6 +1946,7 @@ export class Feier extends DurableObject {
           const behalten = { leinwand: s.leinwand, beitretenOffen: s.beitretenOffen };
           this.s = Object.assign(neuerStand(), m.was === "abend" ? behalten : {});
           this.ctx.storage.deleteAlarm();
+          if (m.was === "abend") { this.alleRaus(); await this.speichereLeute(); }
         }
         if (m.was === "alles") {
           for (const w of this.sockets()) { const i = this.info(w); if (!i.admin && !i.zuschauer) { try { w.close(4003, "Zurückgesetzt"); } catch {} } }
