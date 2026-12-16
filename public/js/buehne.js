@@ -501,8 +501,9 @@ export class Buehne {
         { id: "intro", klasse: "qz-intro", html: `
           <p class="bn-text">${esc(k.text)}</p>
           <dl class="qz-intro__fakten"><div><dt class="mono">Fragen</dt><dd>${k.anzahl}</dd></div><div><dt class="mono">Punkte</dt><dd>${k.maxPunkte}</dd></div><div><dt class="mono">Art</dt><dd>${{ text: "Wissen", bild: "Bilder", musik: "Musik" }[k.typ] || "Wissen"}</dd></div></dl>
-          <p class="mono">Ihr antwortet gemeinsam im Team-Bereich. Ein Bogen pro Team, alle können tippen.</p>` },
-      ]);
+          <p class="mono">${k.typ === "musik" ? "Gut zuhören: Erst laufen alle Lieder nacheinander. Danach schreibt ihr gemeinsam im Team – nochmal reinhören geht dann nur 3 Sekunden." : "Ihr antwortet gemeinsam im Team-Bereich. Ein Bogen pro Team, alle können tippen."}</p>` },
+        k.typ === "musik" ? { id: "musik", klasse: "qz-musik", html: this.musikHtml(k) } : null,
+      ].filter(Boolean));
       return;
     }
     if (k.phase === "fragen" || k.phase === "gesperrt") {
@@ -529,13 +530,18 @@ export class Buehne {
 
   musikHtml(k) {
     const m = this.app.musikJetzt;
-    const f = m && m.k === k.id ? (k.fragen || []).find((x) => x.id === m.frage) : null;
-    const nr = f ? (k.fragen || []).indexOf(f) + 1 : 0;
-    return `<div class="platte ${f ? "platte--dreht" : ""}"><span></span></div>
+    const aktiv = m && m.k === k.id;
+    const f = aktiv ? (k.fragen || []).find((x) => x.id === m.frage) : null;
+    const nr = f ? (k.fragen || []).indexOf(f) + 1 : aktiv ? m.nr || 0 : 0;
+    const von = (k.fragen || []).length || (aktiv ? m.von : 0) || k.anzahl || 0;
+    const laeuft = aktiv && nr > 0;
+    const ruhe = k.phase === "zu" ? "Die Spielleitung spielt alle Lieder nacheinander bei allen gleichzeitig. Danach geht’s in den Antwortbogen."
+      : "Jetzt schreibt ihr im Team. Im Antwortbogen könnt ihr jedes Lied 3 Sekunden lang anspielen.";
+    return `<div class="platte ${laeuft ? "platte--dreht" : ""}"><span></span></div>
       <div class="qz-musik__text">
-        <p class="mono">${f ? `Lied ${nr} · ${m.quelle === "spotify" ? "über Spotify" : "läuft"}` : "Musikrunde"}</p>
-        <p class="qz-musik__frage">${f ? esc(f.text) : "Die Spielleitung startet die Ausschnitte bei allen gleichzeitig."}</p>
-        ${f && m.dauer ? `<div class="qz-musik__balken"><i data-musikbalken data-start="${m.start}" data-dauer="${m.dauer}"></i></div>` : ""}
+        <p class="mono">${laeuft ? `${m.quelle === "spotify" ? "Über Spotify" : "Läuft"} · Lied ${nr}${von ? ` von ${von}` : ""}` : "Musikrunde"}</p>
+        <p class="qz-musik__frage">${laeuft ? `Lied ${nr}` : ruhe}</p>
+        ${laeuft && m.dauer ? `<div class="qz-musik__balken"><i data-musikbalken data-start="${m.start}" data-dauer="${m.dauer}"></i></div>` : ""}
       </div>`;
   }
 

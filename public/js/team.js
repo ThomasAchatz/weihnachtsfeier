@@ -1,6 +1,6 @@
 // Team-Bereich: Teamname, Flagge, Teams-Raum, gemeinsamer Antwortbogen.
 import { TEAMFARBEN, PALETTE, FARBNAMEN, FLAGGE } from "./gemeinsam.js";
-import { esc, zweistellig, dauerText, setzeBloecke } from "./ui.js";
+import { esc, zweistellig, dauerText, setzeBloecke, meldung } from "./ui.js";
 import { avatarHtml, flaggeHtml } from "./sprites.js";
 import { spiele } from "./ton.js";
 
@@ -83,7 +83,7 @@ export class Team {
       if (document.activeElement === feld) { clearTimeout(this.sendeTimer.get(key)); feld.value = w?.v || ""; }
     } else {
       if (schild) schild.textContent = "";
-      feld.placeholder = "Antwort";
+      feld.placeholder = feld.dataset.platz || "Antwort";
     }
   }
 
@@ -176,8 +176,31 @@ export class Team {
     }
   }
 
+  // Musikrunde: im Bogen jedes Lied nur 3 Sekunden anspielen (nur für einen selbst)
+  schnipsel(knopf) {
+    const war = this.schnipselKnopf === knopf;
+    this.schnipselAus();
+    if (war) return;
+    if (this.app.musikJetzt) { meldung("Gerade läuft ein Lied bei allen – kurz warten."); return; }
+    const a = new Audio(knopf.dataset.schnipsel);
+    const ab = Number(knopf.dataset.ab) || 0;
+    this.schnipselAudio = a; this.schnipselKnopf = knopf;
+    knopf.classList.add("bogen__schnipsel--an"); knopf.textContent = "■ Stopp";
+    const los = () => { if (this.schnipselAudio !== a) return; if (ab > 0) a.currentTime = ab; a.play().catch(() => this.schnipselAus()); };
+    if (ab > 0) a.addEventListener("loadedmetadata", los, { once: true }); else los();
+    a.addEventListener("playing", () => { clearTimeout(this.schnipselTimer); this.schnipselTimer = setTimeout(() => this.schnipselAus(), 3000); }, { once: true });
+    a.addEventListener("ended", () => this.schnipselAus(), { once: true });
+  }
+
+  schnipselAus() {
+    clearTimeout(this.schnipselTimer);
+    if (this.schnipselAudio) { this.schnipselAudio.pause(); this.schnipselAudio.src = ""; this.schnipselAudio = null; }
+    if (this.schnipselKnopf) { this.schnipselKnopf.classList.remove("bogen__schnipsel--an"); this.schnipselKnopf.textContent = "▶ 3 Sek."; this.schnipselKnopf = null; }
+  }
+
   bogen(st, k, team) {
     const zu = k.phase !== "fragen";
+    const musik = k.typ === "musik";
     const key = `bogen-${k.id}-${k.phase}-${(k.fragen || []).length}`;
     return {
       id: key, klasse: `bogen ${zu ? "bogen--zu" : ""}`,
@@ -187,17 +210,20 @@ export class Team {
           ${k.ende && !zu ? `<div class="bogen__uhr" data-ende="${k.ende}"></div>` : ""}
           ${zu ? `<div class="bogen__stempel">Stifte weg</div>` : ""}
         </div>
-        <p class="bogen__hinweis">${zu ? "Abgegeben. Gleich kommt die Auflösung." : "Alle im Team schreiben in denselben Bogen. Was ihr tippt, sehen die anderen sofort. Gespeichert wird automatisch."}</p>
+        <p class="bogen__hinweis">${zu ? "Abgegeben. Gleich kommt die Auflösung." : musik ? "Alle im Team schreiben in denselben Bogen, gespeichert wird automatisch. Zum Erinnern: Mit „▶ 3 Sek.“ hört nur ihr selbst die ersten 3 Sekunden des Lieds." : "Alle im Team schreiben in denselben Bogen. Was ihr tippt, sehen die anderen sofort. Gespeichert wird automatisch."}</p>
         <ol class="bogen__fragen">${(k.fragen || []).map((f, i) => `
           <li class="bogen__frage">
             <label for="f-${k.id}-${f.id}"><span class="bogen__nr mono">${zweistellig(i + 1)}</span><span class="bogen__text">${esc(f.text)}${f.punkte > 1 ? ` <em class="mono">${f.punkte} P</em>` : ""}</span></label>
+            ${musik && f.audio && !zu ? `<button type="button" class="knopf knopf--mini knopf--dunkel bogen__schnipsel" data-schnipsel="${esc(f.audio)}" data-ab="${Number(f.ab) || 0}">▶ 3 Sek.</button>` : ""}
             ${f.bild ? `<img class="bogen__bild" src="${esc(f.bild)}" alt="Bild zu Frage ${i + 1}" loading="lazy">` : ""}
             ${f.hinweis ? `<p class="bogen__tipp mono">${esc(f.hinweis)}</p>` : ""}
-            <span class="bogen__eingabe"><input class="feld bogen__feld" id="f-${k.id}-${f.id}" data-feld="${k.id}:${f.id}" autocomplete="off" maxlength="160" ${zu ? "disabled" : ""} placeholder="${zu ? "–" : "Antwort"}"><span class="bogen__schloss mono" data-tipptwer aria-live="polite"></span></span>
+            <span class="bogen__eingabe"><input class="feld bogen__feld" id="f-${k.id}-${f.id}" data-feld="${k.id}:${f.id}" autocomplete="off" maxlength="160" ${zu ? "disabled" : ""} placeholder="${zu ? "–" : musik ? "Titel oder Interpret" : "Antwort"}" data-platz="${musik ? "Titel oder Interpret" : "Antwort"}"><span class="bogen__schloss mono" data-tipptwer aria-live="polite"></span></span>
             <span class="bogen__wer mono" data-wer="${k.id}:${f.id}"></span>
           </li>`).join("")}</ol>
         <p class="mono bogen__stand" data-bogenstand></p>`,
       danach: (el) => {
+        this.schnipselAus();
+        el.querySelectorAll("[data-schnipsel]").forEach((b) => b.addEventListener("click", () => this.schnipsel(b)));
         el.querySelectorAll("[data-feld]").forEach((inp) => {
           const [kid, fid] = inp.dataset.feld.split(":");
           const w = this.antworten[kid]?.[fid];

@@ -673,7 +673,8 @@ function musik(m) {
   musikAus();
   if (m.aktion === "stop") { app.buehne.update(app.stand); return; }
   const fertig = () => { if (app.musikJetzt?.frage === m.frage) { app.musikJetzt = null; app.buehne.update(app.stand); } };
-  app.musikJetzt = { k: m.k, frage: m.frage, quelle: m.spotify ? "spotify" : "mp3", start: m.start, dauer: m.dauer || 0 };
+  app.musikJetzt = { k: m.k, frage: m.frage, nr: m.nr || 0, von: m.von || 0, quelle: m.spotify ? "spotify" : "mp3", start: m.start, dauer: m.dauer || 0 };
+  app.team?.schnipselAus?.();
   app.buehne.update(app.stand);
   if (m.spotify) {
     if (stumm) { meldung("Dein Ton ist aus – die Musik läuft gerade bei den anderen."); return; }

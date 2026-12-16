@@ -807,7 +807,7 @@ export class Feier extends DurableObject {
       if (q.phase !== "zu") {
         const ant = this.s.antworten[k.id] || {}, pkt = this.s.punkte[k.id] || {};
         o.fragen = (k.fragen || []).map((f, i) => {
-          const x = { id: f.id, text: f.text, bild: f.bild || "", audio: f.audio || "", punkte: f.punkte || 1, hinweis: f.hinweis || "", spotify: !!f.spotify };
+          const x = { id: f.id, text: f.text, bild: f.bild || "", audio: f.audio || "", ab: f.audioStart || 0, punkte: f.punkte || 1, hinweis: f.hinweis || "", spotify: !!f.spotify };
           if (this.sichtbar(k, i, 1)) { x.antwort = f.antwort; if (f.spotify) x.spotifyUri = f.spotify; }
           if (this.sichtbar(k, i, 2)) x.ergebnisse = this.s.teams.map((t) => ({ team: t.id, v: ant[t.id]?.[f.id]?.v || "", n: pkt[t.id]?.[f.id] ?? null }));
           return x;
@@ -1674,6 +1674,7 @@ export class Feier extends DurableObject {
         const spotify = f.spotify && (m.quelle === "spotify" || !f.audio);
         this.anAlle({
           t: "musik", aktion: "play", frage: f.id, k: k.id,
+          nr: (k.fragen || []).indexOf(f) + 1, von: (k.fragen || []).length,
           url: spotify ? null : f.audio, spotify: spotify ? f.spotify : null,
           ab: f.audioStart || 0, dauer: f.audioDauer || 0,
           start: Date.now() + (spotify ? 3500 : 1800),

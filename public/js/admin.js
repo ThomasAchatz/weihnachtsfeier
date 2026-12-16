@@ -78,6 +78,7 @@ const teamVon = (pid) => teams().find((t) => t.mitglieder.includes(pid)) || null
 
 function aktion(o) {
   if (!R.netz) return;
+  if (o.a === "musik" && o.aktion === "stop" && R.liederLauf) { R.liederLauf = null; R.liederStand = null; planeRender(); }
   R.netz.sende({ t: "a", ...o });
 }
 
@@ -535,7 +536,28 @@ const TUN = {
     else if (r.wert) meldung("Nicht gelöscht – das Wort war nicht richtig.");
   },
   abmelden() { sitzung("rg-pw", null); location.reload(); },
-  musik(arg) { const [kid, fid, quelle] = arg.split("|"); aktion({ a: "musik", id: kid, frage: fid, aktion: "play", quelle: quelle || "mp3" }); },
+  musik(arg) { const [kid, fid, quelle] = arg.split("|"); R.liederLauf = null; R.liederStand = null; aktion({ a: "musik", id: kid, frage: fid, aktion: "play", quelle: quelle || "mp3" }); },
+  // Musikrunde: alle Lieder nacheinander bei allen abspielen (Pause dazwischen), dann Fragen öffnen
+  async alleLieder(kid) {
+    const k = kapitel(kid);
+    const lieder = (k?.fragen || []).filter((f) => f.audio || f.spotify);
+    if (!lieder.length) { meldung("In dieser Runde sind keine Lieder hinterlegt."); return; }
+    const lauf = {};
+    R.liederLauf = lauf;
+    for (let i = 0; i < lieder.length; i++) {
+      if (R.liederLauf !== lauf) return;
+      const f = lieder[i];
+      const mp3 = !!f.audio;
+      R.liederStand = { kid, nr: (k.fragen || []).indexOf(f) + 1, von: (k.fragen || []).length };
+      planeRender();
+      const dauer = f.audioDauer || (mp3 ? Math.max(3, (await liedLaenge(f.audio)) - (f.audioStart || 0)) : 30);
+      if (R.liederLauf !== lauf) return;
+      aktion({ a: "musik", id: kid, frage: f.id, aktion: "play", quelle: mp3 ? "mp3" : "spotify" });
+      await new Promise((r) => setTimeout(r, (dauer + (mp3 ? 1.8 : 3.5) + LIED_PAUSE) * 1000));
+    }
+    if (R.liederLauf === lauf) { R.liederLauf = null; R.liederStand = null; planeRender(); meldung("Alle Lieder sind gelaufen – jetzt „Fragen öffnen“."); }
+  },
+  liederStopp(kid) { aktion({ a: "musik", id: kid, aktion: "stop" }); R.liederLauf = null; R.liederStand = null; planeRender(); },
 };
 
 // ───────────────────────── Auslosung ─────────────────────────
@@ -1065,6 +1087,20 @@ function teamsBloecke(k) {
 }
 
 // Quiz ───────────────
+const LIED_PAUSE = 4; // Sekunden Pause zwischen den Liedern
+const liedLaengen = new Map();
+function liedLaenge(url) {
+  if (liedLaengen.has(url)) return Promise.resolve(liedLaengen.get(url));
+  return new Promise((fertig) => {
+    const a = new Audio();
+    a.preload = "metadata";
+    const t = setTimeout(() => fertig(30), 6000);
+    a.addEventListener("loadedmetadata", () => { clearTimeout(t); const d = Number.isFinite(a.duration) ? a.duration : 30; liedLaengen.set(url, d); fertig(d); }, { once: true });
+    a.addEventListener("error", () => { clearTimeout(t); fertig(30); }, { once: true });
+    a.src = url;
+  });
+}
+
 function quizBloecke(k) {
   const q = quizStand(k.id);
   const fragen = k.fragen || [];
@@ -1078,6 +1114,20 @@ function quizBloecke(k) {
     html: `<ol class="phasen">${PHASEN.map(([id, name, text], i) => `<li><button class="ph ${i === pi ? "is-an" : ""} ${i < pi ? "is-vorbei" : ""}" ${X(id === "aufloesung" ? { a: "quizPhase", id: k.id, phase: id, frage: 0, stufe: 0 } : { a: "quizPhase", id: k.id, phase: id })} title="${esc(text)}"><span class="mono">${i + 1}</span>${esc(name)}</button></li>`).join("")}</ol>
       <p class="rp__hilfe">${esc(PHASEN[pi]?.[2] || "")}${!ts.length ? " · <b class='warn'>Noch keine Teams – erst auslosen.</b>" : !R.s.teamsSichtbar ? " · <b class='warn'>Teams sind noch geheim.</b>" : ""}</p>`,
   });
+  if (k.typ === "musik" && (q.phase === "zu" || q.phase === "fragen")) {
+    const st = R.liederStand?.kid === k.id ? R.liederStand : null;
+    bl.push({
+      id: "lieder", klasse: "rp rp--wichtig",
+      html: `<p class="rp__kopf mono">Musikrunde · Ablauf</p>
+        <p class="rp__hilfe">1. Hier <b>alle Lieder nacheinander</b> bei allen abspielen (${LIED_PAUSE} s Pause dazwischen, die Bühne zeigt „Lied 1 von ${fragen.length}“ …). 2. Danach unten „Fragen öffnen“. Im Antwortbogen können die Teams jedes Lied nur noch <b>3 Sekunden</b> anspielen.</p>
+        ${st ? `<p class="aufdeck-stand">Läuft: Lied <b>${st.nr}</b> von ${st.von}</p>` : ""}
+        <div class="reihe">
+          <button class="knopf knopf--gelb" data-tu="alleLieder" data-arg="${esc(k.id)}" ${st ? "disabled" : ""}>▶ Alle Lieder nacheinander abspielen</button>
+          <button class="knopf knopf--dunkel" data-tu="liederStopp" data-arg="${esc(k.id)}">■ Stopp</button>
+        </div>
+        <p class="rp__hilfe">Einzeln geht weiterhin über „Bei allen abspielen“ bei jeder Frage unten.</p>`,
+    });
+  }
   if (q.phase === "zu" || q.phase === "fragen") {
     bl.push({
       id: "zeit", klasse: "rp",
