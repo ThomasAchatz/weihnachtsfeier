@@ -253,6 +253,22 @@ function kulisseBaum() {
 
 const BAUMLICHTER = [[0, 14], [-6, 22], [5, 20], [-10, 32], [9, 30], [0, 34], [-16, 46], [14, 44], [-4, 48], [6, 52], [-19, 52], [20, 52], [-8, 40], [12, 38]];
 
+// Kugeln am Baum: je weiter der Abend, desto mehr. Reihenfolge = in der sie dazukommen (gleichmäßig verteilt).
+const BAUMKUGELN = [[0, 11], [18, 51], [-15, 39], [6, 27], [-6, 51], [3, 39], [-6, 27], [15, 39], [0, 19], [-17, 49], [-6, 35], [-6, 43], [3, 47],
+  [-3, 15], [-3, 23], [-3, 31], [6, 35], [6, 43], [-9, 47], [15, 47], [3, 15], [3, 23], [0, 27], [3, 31], [-12, 35], [12, 35], [-3, 39], [9, 39],
+  [-12, 43], [0, 43], [12, 43], [9, 47], [-12, 51], [0, 51], [12, 51]];
+// je Farbe: Glanz, Farbe, Schatten
+const KUGELFARBEN = [["#FFB4A8", ROT, "#A3261A"], ["#FFF0B0", GELB, "#B5850C"], ["#9DBBF2", "#3D6FD1", "#1E3E85"], ["#FFC4DC", "#F25C9A", "#A8336A"], ["#FFFFFF", "#D6DCE4", "#8E98A6"]];
+
+// Fortschritt 0…1: höchstes Kapitel, das schon geöffnet war, geteilt durch die Zahl der Kapitel
+function baumFortschritt(st) {
+  const p = st?.programm || [];
+  if (!p.length) return 0;
+  let n = 0;
+  for (const k of p) if (k.status && k.status !== "zu") n = Math.max(n, k.nr || 0);
+  return Math.min(1, n / p.length);
+}
+
 function kulisseSchneemann() {
   const o = ORTE.schneemann;
   const c = leinwandFlaeche(20, 26);
@@ -1272,12 +1288,57 @@ export class Welt {
 
   zeichneBaum(g) {
     const K = this.kulissen.baum;
+    const fertig = baumFortschritt(this.app.stand) >= 1;
+    // Am Ende des Abends leuchtet der Stern
+    if (fertig) {
+      const p = 0.5 + 0.5 * Math.sin(this.zeit * 3);
+      const cx = K.x + K.mx, cy = K.y + 3, l = 7 + Math.round(p * 3);
+      g.globalAlpha = 0.2 + 0.15 * p;
+      px(g, GELB, cx - 4, cy - 4, 9, 9);
+      g.globalAlpha = 0.45 + 0.4 * p;
+      px(g, GELB, cx, cy - l, 1, l - 3); px(g, GELB, cx - l, cy, l - 3, 1); px(g, GELB, cx + 4, cy, l - 3, 1);
+      for (let i = 4; i < 4 + Math.round(l / 2); i++) { px(g, GELB, cx - i, cy - i, 1, 1); px(g, GELB, cx + i, cy - i, 1, 1); }
+      g.globalAlpha = 1;
+    }
     g.drawImage(K.c, K.x, K.y);
     const farben = [ROT, GELB, "#2B5CB8", "#F25C9A", "#FFFFFF"];
     BAUMLICHTER.forEach(([dx, dy], i) => {
-      const an = Math.floor(this.zeit * 2 + i * 0.7) % 3 !== 0;
+      const an = fertig || Math.floor(this.zeit * 2 + i * 0.7) % 3 !== 0;
       px(g, an ? farben[i % farben.length] : "#0A3F31", K.x + K.mx + dx, K.y + dy, 1, 1);
     });
+    this.zeichneKugeln(g, K);
+  }
+
+  zeichneKugeln(g, K) {
+    if (!this.app.stand) return;
+    const ziel = Math.round(BAUMKUGELN.length * baumFortschritt(this.app.stand));
+    if (this.kugeln == null) { this.kugeln = ziel; this.kugelNeu = []; }
+    else if (ziel !== this.kugeln) {
+      // neue Kugeln fallen nacheinander an ihren Platz
+      for (let i = this.kugeln; i < ziel; i++) this.kugelNeu[i] = this.zeit + 0.3 + (i - this.kugeln) * 0.35;
+      for (let i = ziel; i < this.kugeln; i++) this.kugelNeu[i] = 0;
+      this.kugeln = ziel;
+    }
+    for (let i = 0; i < this.kugeln; i++) {
+      const t0 = this.kugelNeu[i] || 0;
+      const a = t0 ? this.zeit - t0 : 9;
+      if (a < 0) continue;
+      const [dx, dy] = BAUMKUGELN[i];
+      const x = K.x + K.mx + dx, y = K.y + dy - (a < 0.35 ? Math.round((1 - a / 0.35) * 8) : 0);
+      const [hell, f, dunkel] = KUGELFARBEN[i % KUGELFARBEN.length];
+      px(g, "#C9CED6", x, y - 2, 1, 1); // Aufhänger
+      px(g, f, x - 1, y - 1, 3, 3);
+      px(g, dunkel, x - 1, y + 1, 1, 1); px(g, dunkel, x + 1, y + 1, 1, 1); px(g, dunkel, x, y + 1, 1, 1);
+      px(g, hell, x - 1, y - 1, 1, 1);
+      // kurzes Funkeln, wenn sie ankommt
+      if (a >= 0.35 && a < 1.2) {
+        const r = Math.round(2 + (a - 0.35) * 5);
+        g.globalAlpha = Math.max(0, 1 - (a - 0.35) / 0.85);
+        px(g, "#FFFFFF", x - r - 1, y, 2, 1); px(g, "#FFFFFF", x + r, y, 2, 1);
+        px(g, "#FFFFFF", x, y - r - 1, 1, 2); px(g, "#FFFFFF", x, y + r, 1, 2);
+        g.globalAlpha = 1;
+      }
+    }
   }
 
   zeichneFahne(g, h, team) {
