@@ -1162,3 +1162,18 @@ a.tm-raum__link:hover { transform: translate(-2px, -2px); box-shadow: 8px 8px 0 
 /* Musikrunde: Lied im Bogen kurz anspielen */
 .bogen__schnipsel { justify-self: start; min-width: 92px; }
 .bogen__schnipsel--an { background: var(--rot); border-color: var(--tinte); color: #fff; }
+
+/* Glühwein-Challenge: Karte zum Bewerten (unten rechts, auf allen Seiten) */
+.ruf--gw .ruf__titel { color: var(--rot); }
+.gw__klein { font-size: 15px; }
+.gw { position: fixed; right: 16px; bottom: 76px; z-index: 80; width: min(380px, calc(100vw - 32px)); display: grid; gap: 6px;
+  padding: 16px 18px 14px; background: var(--papier, #F4EFE6); border: 2px solid var(--tinte); box-shadow: 6px 6px 0 var(--rot); animation: einblenden .25s ease-out both; }
+.gw__x { position: absolute; top: 6px; right: 8px; border: 0; background: none; font: 700 22px/1 var(--display); cursor: pointer; color: var(--tinte-2); padding: 4px 8px; }
+.gw__kopf { color: var(--rot); font-size: 12px; }
+.gw__titel { font: 800 24px/1 var(--display); padding-right: 24px; }
+.gw__text { font: 500 15px/1.35 var(--display); color: var(--tinte-2); }
+.gw__ergebnis { font: 800 22px/1.1 var(--display); color: var(--rot); }
+.gw__zahl { font-size: 11px; color: var(--tinte-2); }
+.gw .daumen { margin-top: 4px; }
+.gw .daumen { gap: 6px; flex-wrap: nowrap; }
+.gw .daumen__k { width: calc(20% - 5px); min-width: 0; }

@@ -1,5 +1,5 @@
 // Einstieg für Gäste: Eintrittskarte, Avatar, Ansichten (Bühne, Dorf, Team, Leinwand, Ich).
-import { AVATARFARBEN, AVATARPALETTE, EXTRAS, PALETTE, TEAMFARBEN } from "./gemeinsam.js";
+import { AVATARFARBEN, AVATARPALETTE, EXTRAS, PALETTE, TEAMFARBEN, GW_AUFGABEN, GW_PROST } from "./gemeinsam.js";
 import { $, $$, esc, meldung, speicher, dauerText, datumText, zweistellig, frage, konfetti } from "./ui.js";
 import { Netz, api } from "./netz.js";
 import { spiele, entsperren, stumm, setzeStumm, melodie } from "./ton.js";
@@ -19,7 +19,7 @@ const NAMEN = { buehne: "Bühne", dorf: "Dorf", team: "Team", leinwand: "Leinwan
 
 const app = {
   netz: null, stand: null, ich: null, leuteMap: new Map(), nrMap: new Map(),
-  ansicht: null, folgen: speicher("wf-folgen") !== "0", meineStimme: null, musikJetzt: null,
+  ansicht: null, folgen: speicher("wf-folgen") !== "0", meineStimme: null, musikJetzt: null, gwMeine: {}, gwWeg: "",
   person(id) { return this.leuteMap.get(id) || null; },
   personNr(nr) { return this.nrMap.get(nr) || null; },
   ichPerson() { return this.leuteMap.get(this.ich) || null; },
@@ -355,6 +355,7 @@ function standNeu(m) {
   app.leuteMap = new Map(m.leute.map((p) => [p.id, p]));
   app.nrMap = new Map(m.leute.map((p) => [p.nr, p]));
   app.team.setzeAntworten(m.meinTeam);
+  gwKarte();
   // eigene Umfrage-Stimme merken
   if (app.meineStimme === null) { const s = speicher("wf-stimme"); if (s !== null && s !== undefined) app.meineStimme = Number(s); }
   if (m.minispiel?.geschenke && (!alt?.minispiel || alt.minispiel.id !== m.minispiel.id || erster)) {
@@ -489,6 +490,75 @@ function rufPruefen(st) {
   (box.querySelector("[data-ruf-link]") || box.querySelector("[data-ruf-zu]")).focus({ preventScroll: true });
 }
 
+// ── Glühwein-Challenge: Ansage für alle, danach Karte zum Bewerten (nur für den Vibe) ──
+function gwRuf(m) {
+  const a = GW_AUFGABEN[(m.nr || 0) % GW_AUFGABEN.length];
+  const ich = m.p === app.ich;
+  document.querySelector(".ruf--gw")?.remove();
+  const box = document.createElement("div");
+  box.className = "ruf ruf--gw";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-labelledby", "gw-titel");
+  box.style.setProperty("--ruf", "var(--rot)");
+  box.innerHTML = `<div class="ruf__karte">
+      <p class="mono ruf__kopf">Glühwein-Challenge · nur für den Vibe</p>
+      <h2 class="ruf__titel" id="gw-titel">${esc(a.titel)}</h2>
+      <p class="ruf__text">${ich ? esc(a.du) : `<b>${esc(m.name || "Jemand")}</b> ${esc(a.alle)}`}</p>
+      <p class="ruf__text gw__klein">${ich ? "Alle anderen bewerten dich danach mit Daumen – keine Punkte, nur Applaus." : "Danach bewertet ihr mit Daumen – keine Punkte, nur Applaus."}</p>
+      <button class="knopf knopf--tinte ruf__zu" data-ruf-zu>${ich ? "Okay, ich leg los!" : "Alles klar"}</button>
+    </div>`;
+  const zu = () => { box.classList.add("ruf--weg"); setTimeout(() => box.remove(), 250); removeEventListener("keydown", taste); };
+  const taste = (e) => { if (e.key === "Escape") zu(); };
+  box.querySelector("[data-ruf-zu]").addEventListener("click", zu);
+  box.addEventListener("click", (e) => { if (e.target === box) zu(); });
+  addEventListener("keydown", taste);
+  document.body.appendChild(box);
+  spiele("tusch");
+  if (ich) app.vibrieren?.([80, 60, 80]);
+  setTimeout(() => { if (box.isConnected) zu(); }, 20000);
+  gwKarte();
+}
+
+function gwKarte() {
+  const g = app.stand?.gw;
+  let box = document.querySelector("[data-gw]");
+  const jetzt = app.netz.jetzt();
+  const zeigen = g && (g.offen || (g.zu && jetzt - g.zu < 15000)) && app.gwWeg !== `${g.id}:${g.offen}`;
+  if (!zeigen) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement("aside");
+    box.className = "gw";
+    box.dataset.gw = "";
+    box.addEventListener("click", (e) => {
+      const k = e.target.closest("[data-bw]");
+      const gg = app.stand?.gw;
+      if (k && gg?.offen) {
+        app.gwMeine[gg.id] = Number(k.dataset.bw);
+        app.netz.sende({ t: "gwb", id: gg.id, n: Number(k.dataset.bw) });
+        spiele("piep");
+        gwKarte();
+      }
+      if (e.target.closest("[data-gw-zu]") && gg) { app.gwWeg = `${gg.id}:${gg.offen}`; gwKarte(); }
+    });
+    document.body.appendChild(box);
+  }
+  const a = GW_AUFGABEN[(g.nr || 0) % GW_AUFGABEN.length];
+  const ich = g.p === app.ich;
+  const meine = app.gwMeine[g.id] || 0;
+  const schnitt = g.schnitt;
+  const html = `<button class="gw__x" data-gw-zu aria-label="Ausblenden">×</button>
+    <p class="mono gw__kopf">Glühwein-Challenge · ${g.offen ? "bewertet jetzt" : "Ergebnis"}</p>
+    <p class="gw__titel">${esc(a.titel)}</p>
+    <p class="gw__text">${ich ? "Du bist dran!" : `<b>${esc(g.name || "Jemand")}</b> ${esc(a.alle)}`}</p>
+    ${g.offen
+      ? (ich || !app.ich ? `<p class="mono gw__zahl">${g.anzahl} ${g.anzahl === 1 ? "Bewertung" : "Bewertungen"}</p>`
+        : `${daumenHtml(meine, true)}<p class="mono gw__zahl">${meine ? "Danke! Du kannst noch ändern. · " : ""}${g.anzahl} ${g.anzahl === 1 ? "Bewertung" : "Bewertungen"}</p>`)
+      : `<p class="gw__ergebnis">${schnitt ? `Ø ${String(schnitt).replace(".", ",")} · ${DAUMEN_TEXT[Math.max(1, Math.min(5, Math.round(schnitt))) - 1]}` : "Keine Bewertungen"}</p><p class="mono gw__zahl">Applaus! Keine Punkte – nur für den Vibe.</p>`}`;
+  if (box.__html !== html) { box.innerHTML = html; box.__html = html; }
+  if (!g.offen) { clearTimeout(app.gwTimer); app.gwTimer = setTimeout(gwKarte, 15500 - (jetzt - g.zu)); }
+}
+
 // ── Minispiel-Anzeige im Dorf ───────────────────────────────
 function spielAnzeige(nurZeit = false) {
   const box = app.welt.hud?.spiel;
@@ -572,6 +642,8 @@ function effekt(m) {
     case "bsLos": spiele("los"); break;
     case "bsTipp": spiele("piep"); break;
     case "raum": case "hauptraum": break; // Hinweis kommt über den Stand (rufPruefen)
+    case "gwProst": meldung(GW_PROST[Math.min(GW_PROST.length, m.n || 1) - 1], 2600); break;
+    case "gw": gwRuf(m); break;
     case "ei": {
       const t = app.stand?.teams?.find((x) => x.id === m.team);
       const meins = t?.mitglieder.includes(app.ich);

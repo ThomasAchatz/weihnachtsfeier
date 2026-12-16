@@ -848,7 +848,7 @@ export class Welt {
     if (n.art === "katapult") { this.katEinsteigen(); return; }
     if (n.art === "leinwand") this.app.zeige("leinwand");
     else if (n.art === "buehne") this.app.zeige("buehne");
-    else if (n.art === "stand") { this.emote("prost"); this.dampf = 1.2; }
+    else if (n.art === "stand") { this.emote("prost"); this.dampf = 1.2; if (this.app.ich) { this.sendePosition(true); this.app.netz.sende({ t: "gw" }); } }
     else if (n.art === "schneemann") { this.schneemannWackeln = 1; spiele("schubs"); }
     else if (n.art === "huette") {
       if (n.team.mitglieder.includes(this.app.ich)) this.app.zeige("team");

@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { VORLAGE } from "./vorlage.js";
 import {
-  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, AVATARPALETTE, EXTRAS, EMOTES, SCHOLLE, STEG, WASSER,
+  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, AVATARPALETTE, EXTRAS, EMOTES, SCHOLLE, STEG, WASSER, GW, GW_AUFGABEN,
   ORTE, WELT, aufSee, frei, zufallsplatz, aehnlich, TEMPO, eisSchrumpf, SCHLITTEN, BS, bsAuswertung, DAUER,
 } from "../public/js/gemeinsam.js";
 
@@ -533,6 +533,16 @@ export class Feier extends DurableObject {
       }
       case "g": return this.geschenkNehmen(pid, m.id, m);
       case "raus": return this.eisRaus(pid);
+      case "gw": return this.gluehwein(pid, info, ws);
+      case "gwb": {
+        const ch = this.s.gw?.ch;
+        if (!ch || !ch.offen || ch.id !== m.id || ch.p === pid) return;
+        const n = Math.round(zahl(m.n, 0, 5, 0));
+        if (n < 1) return;
+        ch.bw[pid] = n;
+        this.geaendert();
+        return;
+      }
       case "sl": return this.schlittenNehmen(pid, m.id, m);
       case "kt": return this.sende(ws, { t: "kt", token: this.karteToken(pid) });
       case "bw": {
@@ -853,6 +863,11 @@ export class Feier extends DurableObject {
       hauptraum: this.inhalt.hauptraum?.url ? this.inhalt.hauptraum : null,
       raumRuf: s.raumRuf, hauptraumRuf: s.hauptraumRuf,
       eier: s.teamsSichtbar ? s.eier || {} : {},
+      gw: s.gw?.ch ? (() => {
+        const ch = s.gw.ch, werte = Object.values(ch.bw || {});
+        return { id: ch.id, p: ch.p, name: ch.name, nr: ch.nr, t: ch.t, offen: ch.offen, zu: ch.zu || null, anzahl: werte.length,
+          schnitt: ch.offen || !werte.length ? null : Math.round((werte.reduce((a, b) => a + b, 0) / werte.length) * 10) / 10 };
+      })() : null,
       leinwand: s.leinwand,
       finale: s.finale.stufe > 0 ? this.finaleDaten() : { stufe: 0 },
       zeitraffer: s.buehne?.modus === "zeitraffer" ? s.buehne : null,
@@ -1187,6 +1202,30 @@ export class Feier extends DurableObject {
     const pos = this.position(pid) || { x: ORTE.baum.x, y: ORTE.baum.y + 30 };
     this.geschenkSpawnen(pos);
     this.speichereStand();
+  }
+
+  // Glühwein am Stand: zählt je Person (höchstens alle paar Sekunden); ab 3–4 gibt es eine Challenge
+  gluehwein(pid, info, ws) {
+    const person = this.leute[pid];
+    if (!person || person.bot) return;
+    const z = ORTE.stand.zone;
+    if (info.x == null || info.x < z.x - 14 || info.x > z.x + z.b + 14 || info.y < z.y - 16 || info.y > z.y + z.h + 14) return;
+    const jetzt = Date.now();
+    const g = (this.s.gw ||= { n: {}, zuletzt: {}, ch: null, nr: 0, frei: 0 });
+    if (jetzt - (g.zuletzt[pid] || 0) < GW.abstand) return;
+    g.zuletzt[pid] = jetzt;
+    const n = (g.n[pid] = (g.n[pid] || 0) + 1);
+    const grenze = 3 + ((person.nr || 0) % 2);
+    if (n >= grenze && !g.ch?.offen && jetzt >= (g.frei || 0)) {
+      g.ch = { id: zufallsId(8), p: pid, name: person.name, nr: g.nr || 0, t: jetzt, offen: true, bw: {} };
+      g.nr = (g.nr || 0) + 1;
+      g.frei = jetzt + GW.pause;
+      g.n[pid] = 0;
+      this.anAlle({ t: "fx", art: "gw", p: pid, name: person.name, nr: g.ch.nr, id: g.ch.id });
+      this.geaendert();
+      return;
+    }
+    this.sende(ws, { t: "fx", art: "gwProst", n });
   }
 
   eisRaus(pid) {
@@ -1822,6 +1861,13 @@ export class Feier extends DurableObject {
         this.anAdmins({ t: "inhalt", inhalt: this.inhalt });
         break;
       }
+      case "gwZu": {
+        const ch = s.gw?.ch;
+        if (!ch || !ch.offen) return;
+        ch.offen = false; ch.zu = Date.now();
+        break;
+      }
+      case "gwWeg": { if (s.gw) s.gw.ch = null; break; }
       case "zuruecksetzen": {
         if (m.was === "abend" || m.was === "alles") {
           for (const c of s.karten?.liste || []) this.loescheMedium(c.id);

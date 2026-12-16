@@ -221,3 +221,15 @@ export function aehnlich(a, b) {
   const grenze = Math.max(a.length, b.length) <= 4 ? 0 : Math.max(a.length, b.length) <= 8 ? 1 : 2;
   return vor[n] <= grenze;
 }
+
+// Glühwein-Challenge am Stand: wer 3–4 Glühwein trinkt, bekommt eine Aufgabe (nur für die Stimmung, keine Punkte).
+// Die erste bekommt nur die erste Person; die nächste frühestens 30 Minuten später.
+export const GW = { abstand: 6000, pause: 30 * 60 * 1000 };
+export const GW_AUFGABEN = [
+  { titel: "Oh oh – angeschüttet!", du: "Du hast dich auf der Firmenfeier angeschüttet. Entschuldige dich bei allen Kollegen – in Reimform!", alle: "hat sich auf der Firmenfeier angeschüttet und entschuldigt sich jetzt bei allen – in Reimform." },
+  { titel: "Hicks – zu laut mitgesungen!", du: "Du hast auf der Firmenfeier zu laut mitgesungen. Sing allen jetzt den Refrain von „Last Christmas“ vor – mit vollem Einsatz!", alle: "hat zu laut mitgesungen und singt jetzt den Refrain von „Last Christmas“ – mit vollem Einsatz." },
+  { titel: "Hicks – jetzt wird’s sentimental!", du: "Der Glühwein macht dich sentimental. Halte eine kurze, rührende Rede: Was schätzt du an deinen Kollegen am meisten?", alle: "ist sentimental geworden und hält jetzt eine kurze, rührende Rede ans Team." },
+  { titel: "Hicks – Tanzeinlage!", du: "Der Glühwein ist dir in die Beine gegangen. Zeig allen deinen besten Weihnachts-Tanzschritt – Kamera an!", alle: "zeigt jetzt den besten Weihnachts-Tanzschritt – Kamera an!" },
+  { titel: "Hicks – Weihnachtsgedicht!", du: "Trag allen ein Weihnachtsgedicht vor, das du dir gerade selbst ausdenkst – vier Zeilen reichen.", alle: "trägt jetzt ein selbst ausgedachtes Weihnachtsgedicht vor." },
+];
+export const GW_PROST = ["Prost! Der erste Glühwein wärmt.", "Prost! Der zweite schmeckt noch besser.", "Huch – die Hütten drehen sich ein bisschen …", "Hicks! Vielleicht mal ein Wasser?"];

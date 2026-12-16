@@ -1,7 +1,7 @@
 // Regiepult: steuert den ganzen Abend. Zugang nur mit Passwort (Cloudflare-Geheimnis ADMIN_PASSWORT).
 import { $, $$, esc, zweistellig, dauerText, datumText, setzeBloecke, meldung, frage } from "./ui.js";
 import { Netz } from "./netz.js";
-import { TEAMFARBEN, TEAMNAMEN, PALETTE, LEINWAND, KAPITELARTEN, BS, bsAuswertung } from "./gemeinsam.js";
+import { TEAMFARBEN, TEAMNAMEN, PALETTE, LEINWAND, KAPITELARTEN, BS, bsAuswertung, GW_AUFGABEN } from "./gemeinsam.js";
 import { avatarHtml, flaggeHtml } from "./sprites.js";
 import { Redaktion } from "./admin-redaktion.js";
 
@@ -1312,7 +1312,22 @@ function rechtsBloecke() {
   const sichtbar = R.a.punkteSichtbar || {};
   const intern = R.a.punkte || {};
   const sortiert = [...ts].sort((a, b) => (intern[b.id]?.gesamt || 0) - (intern[a.id]?.gesamt || 0));
+  const gw = R.s.gw?.ch;
+  const gwWerte = gw ? Object.values(gw.bw || {}) : [];
+  const gwSchnitt = gwWerte.length ? (gwWerte.reduce((x, y) => x + y, 0) / gwWerte.length).toFixed(1).replace(".", ",") : "–";
   return [
+    gw ? {
+      id: "gw", klasse: `rp ${gw.offen ? "rp--wichtig" : ""}`,
+      html: `<p class="rp__kopf mono">Glühwein-Challenge · nur für den Vibe</p>
+        <p><b>${esc(gw.name || "?")}</b> – ${esc(GW_AUFGABEN[(gw.nr || 0) % GW_AUFGABEN.length].titel)}</p>
+        <p class="rp__hilfe">${esc(GW_AUFGABEN[(gw.nr || 0) % GW_AUFGABEN.length].du)}</p>
+        <p class="aufdeck-stand">${gwWerte.length} ${gwWerte.length === 1 ? "Bewertung" : "Bewertungen"} · Ø ${gwSchnitt}${gw.offen ? "" : " · geschlossen"}</p>
+        <div class="reihe">
+          ${gw.offen ? `<button class="knopf knopf--gelb" ${X({ a: "gwZu" })}>Bewertung schließen</button>` : ""}
+          <button class="knopf knopf--dunkel" ${X({ a: "gwWeg" })}>Ausblenden</button>
+        </div>
+        <p class="rp__hilfe">Nächste Challenge frühestens 30 Minuten nach dieser – wer am Stand 3–4 Glühwein trinkt.</p>`,
+    } : null,
     {
       id: "vorschau", klasse: "rp rp--vorschau",
       html: `<div class="rp__kopfzeile"><p class="rp__kopf mono">Beamer – so sehen es alle</p><a class="mono" href="/?beamer" target="_blank" rel="noopener">öffnen ↗</a></div>
@@ -1327,7 +1342,7 @@ function rechtsBloecke() {
       id: "log", klasse: "rp rp--log",
       html: `<p class="rp__kopf mono">Was gerade passiert</p><ol class="log">${R.log.slice(0, 30).map((l) => `<li class="log--${l.art}"><span class="mono">${uhrzeit(l.t).slice(0, 5)}</span>${esc(l.text)}</li>`).join("") || "<li class='rp__hilfe'>Noch ruhig.</li>"}</ol>`,
     },
-  ];
+  ].filter(Boolean);
 }
 
 const beobachter = new ResizeObserver((eintraege) => {
