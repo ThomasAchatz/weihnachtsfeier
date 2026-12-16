@@ -116,10 +116,14 @@ export function aufSee(x, y, schrumpf = 1) {
   return dx * dx + dy * dy <= 1;
 }
 
-// Minispiel Eisscholle: Der See ist offenes Wasser, in der Mitte eine Scholle (Anteil am See), die schmilzt.
-// Hinauf kommt man nur über den Steg; bei „Los“ bricht er weg.
-export const SCHOLLE = 0.7;
-export const STEG = { x: 316, halb: 4, y0: 86, y1: 112 };
+// Minispiel Eisscholle: Der ganze See ist die Scholle, rundherum liegt ein Ring aus offenem Wasser (Anteil am See).
+// Die Scholle schmilzt; hinauf kommt man nur über den Steg, bei „Los“ bricht er weg.
+export const SCHOLLE = 1;
+export const WASSER = 1.2;
+export const STEG = { x: 316, halb: 4, y0: 98, y1: 121 };
+export function imWasser(x, y) {
+  return aufSee(x, y, WASSER);
+}
 export function aufSteg(x, y) {
   return Math.abs(x - STEG.x) <= STEG.halb && y >= STEG.y0 && y <= STEG.y1;
 }

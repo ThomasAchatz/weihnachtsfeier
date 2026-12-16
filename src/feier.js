@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { VORLAGE } from "./vorlage.js";
 import {
-  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, AVATARPALETTE, EXTRAS, EMOTES, SCHOLLE, STEG,
+  LEINWAND, PALETTE, FLAGGE, TEAMFARBEN, TEAMNAMEN, AVATARFARBEN, AVATARPALETTE, EXTRAS, EMOTES, SCHOLLE, STEG, WASSER,
   ORTE, WELT, aufSee, frei, zufallsplatz, aehnlich, TEMPO, eisSchrumpf, SCHLITTEN, BS, bsAuswertung, DAUER,
 } from "../public/js/gemeinsam.js";
 
@@ -1014,8 +1014,8 @@ export class Feier extends DurableObject {
       // Menschen ans Ufer vor den Steg (hinauf müssen sie selbst), Testgäste gleich auf die Scholle
       const see = ORTE.see;
       const plaetze = [];
-      for (let y = STEG.y1 + 4; y <= STEG.y1 + 30; y += 6) {
-        for (let x = STEG.x - 50; x <= STEG.x + 50; x += 8) if (frei(x, y, 5) && !aufSee(x, y, 1.08)) plaetze.push([x, y]);
+      for (let y = STEG.y1 + 10; y <= STEG.y1 + 34; y += 6) {
+        for (let x = STEG.x - 50; x <= STEG.x + 50; x += 8) if (frei(x, y, 5) && !aufSee(x, y, WASSER + 0.06)) plaetze.push([x, y]);
       }
       plaetze.sort((a, b) => Math.hypot(a[0] - STEG.x, (a[1] - STEG.y1) * 1.5) - Math.hypot(b[0] - STEG.x, (b[1] - STEG.y1) * 1.5));
       let k = 0;
@@ -1025,7 +1025,7 @@ export class Feier extends DurableObject {
           const r = (0.3 + Math.random() * 0.3) * SCHOLLE;
           tp.push([pid, Math.round(see.x + Math.cos(w) * see.rx * r), Math.round(see.y + Math.sin(w) * see.ry * r)]);
         } else {
-          const p = plaetze[k++ % Math.max(1, plaetze.length)] || [STEG.x, STEG.y1 + 8];
+          const p = plaetze[k++ % Math.max(1, plaetze.length)] || [STEG.x, STEG.y1 + 12];
           tp.push([pid, p[0] + (k > plaetze.length ? 3 : 0), p[1]]);
         }
       });

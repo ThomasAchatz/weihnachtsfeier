@@ -1,6 +1,6 @@
 // Das Dorf: Pixelwelt mit allen Avataren. Laufen, Schubsen, Emotes, Minispiele.
 import {
-  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN, EISFLAECHE, aufEisflaeche, SCHOLLE, STEG, aufSteg,
+  WELT, ORTE, TANNEN, TEMPO, frei, aufSee, eisSchrumpf, LEINWAND, PALETTE, TEAMFARBEN, EMOTES, SPAWN, EISFLAECHE, aufEisflaeche, SCHOLLE, STEG, aufSteg, WASSER as WASSERRING, imWasser,
 } from "./gemeinsam.js";
 import { avatarSprite, sonderFigur, SPRITE, symbol, geschenk, zeichneFlagge, TINTE } from "./sprites.js";
 import { spiele } from "./ton.js";
@@ -150,17 +150,18 @@ function zeichneSee(g, W = null, t = 0) {
     g.restore();
     return;
   }
-  // Minispiel: offenes Wasser mit Wellen
+  // Minispiel: offenes Wasser mit Wellen rund um den See
+  const wx = s.rx * WASSERRING, wy = s.ry * WASSERRING;
   g.fillStyle = "#1D4494";
-  g.beginPath(); g.ellipse(s.x, s.y, s.rx + 2, s.ry + 2, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(s.x, s.y, wx + 1, wy + 1, 0, 0, Math.PI * 2); g.fill();
   g.fillStyle = WASSER;
-  g.beginPath(); g.ellipse(s.x, s.y, s.rx + 1, s.ry + 1, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(s.x, s.y, wx, wy, 0, 0, Math.PI * 2); g.fill();
   g.save();
-  g.beginPath(); g.ellipse(s.x, s.y, s.rx, s.ry, 0, 0, Math.PI * 2); g.clip();
-  for (let i = 0; i < 30; i++) {
-    const w = i * 2.39, r = 0.3 + ((i * 37) % 70) / 100;
-    const x = Math.round(s.x + Math.cos(w) * s.rx * r + Math.sin(t * 0.8 + i) * 3);
-    const y = Math.round(s.y + Math.sin(w) * s.ry * r);
+  g.beginPath(); g.ellipse(s.x, s.y, wx, wy, 0, 0, Math.PI * 2); g.clip();
+  for (let i = 0; i < 44; i++) {
+    const w = i * 2.39, r = 0.3 + ((i * 37) % 88) / 100;
+    const x = Math.round(s.x + Math.cos(w) * wx * r + Math.sin(t * 0.8 + i) * 3);
+    const y = Math.round(s.y + Math.sin(w) * wy * r);
     px(g, i % 3 ? "#4B78CC" : "#6F95DA", x, y, 3 + (i % 3), 1);
   }
   // Treibende Bretter vom Steg
@@ -168,7 +169,7 @@ function zeichneSee(g, W = null, t = 0) {
     const a = W.bruch;
     for (let i = 0; i < 3; i++) {
       const x = Math.round(STEG.x - 10 + i * 9 + Math.sin(a * 0.4 + i) * 6 + (i - 1) * a * 0.6);
-      const y = Math.round(STEG.y0 + 10 + i * 3 + Math.sin(a * 1.3 + i * 2) * 1.5);
+      const y = Math.round(s.y + s.ry + 2 + i * 2 + Math.sin(a * 1.3 + i * 2) * 1.5);
       px(g, HOLZ_D, x - 1, y, 7, 3); px(g, HOLZ, x, y, 5, 2);
     }
   }
@@ -682,7 +683,7 @@ export class Welt {
   platsch(pid) {
     const f = this.figuren.get(pid);
     if (!f) return false;
-    const nass = aufSee(f.x, f.y, 1.04);
+    const nass = imWasser(f.x, f.y);
     if (!nass) return false;
     if (!(f.sinkt && this.zeit - f.sinkt < SINKEN)) f.sinkt = this.zeit;
     if (pid !== this.app.ich) { f.vx = 0; f.vy = 0; }
@@ -995,7 +996,7 @@ export class Welt {
         const s0 = ORTE.see;
         const w = Math.atan2(f.y - s0.y, f.x - s0.x);
         let ufer = null;
-        for (let r = 1.1; r < 1.9 && !ufer; r += 0.05) {
+        for (let r = WASSERRING + 0.1; r < 2.2 && !ufer; r += 0.05) {
           const x = s0.x + Math.cos(w) * s0.rx * r, y = s0.y + Math.sin(w) * s0.ry * r;
           if (frei(x, y)) ufer = { x, y };
         }
@@ -1023,7 +1024,7 @@ export class Welt {
       if (!ix && !iy && this.ziel) {
         // Eisscholle vor dem Start: wer auf die Scholle tippt, läuft über den Steg
         let zl = this.ziel;
-        if (W && W.steg && aufSee(zl.x, zl.y, 1.02) && !aufSee(f.x, f.y, W.s)) {
+        if (W && W.steg && imWasser(zl.x, zl.y) && !aufSee(f.x, f.y, W.s)) {
           if (!aufSteg(f.x, f.y)) zl = { x: STEG.x, y: STEG.y1 - 2 };
           else if (!aufSee(zl.x, zl.y, W.s)) zl = { x: STEG.x, y: STEG.y0 };
           else if (f.y > STEG.y0 + 3) zl = { x: STEG.x, y: STEG.y0 };
@@ -1061,7 +1062,7 @@ export class Welt {
       const nx = f.x + vx * dt, ny = f.y + vy * dt;
       const geht = (x, y) => {
         if (!W) return frei(x, y);
-        if (!aufSee(x, y, 1.02)) return frei(x, y);
+        if (!imWasser(x, y)) return frei(x, y);
         if (!W.dabei) return false; // wer raus ist oder zuschaut, bleibt an Land
         if (W.laeuft) return x > 6 && x < WELT.b - 6 && y > 14 && y < WELT.h - 4; // ins Wasser rutschen geht
         return aufSee(x, y, W.s) || aufSteg(x, y);
@@ -1094,7 +1095,7 @@ export class Welt {
           this.app.netz.sende({ t: "raus" });
           this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0; f.vx = f.vy = 0; this.ziel = null;
           // im Wasser: erst untergehen, dann ans Ufer (an Land: nicht rechtzeitig auf der Scholle)
-          if (aufSee(f.x, f.y, 1.04)) { f.sinkt = this.zeit; this.sinken = this.zeit; }
+          if (imWasser(f.x, f.y)) { f.sinkt = this.zeit; this.sinken = this.zeit; }
           this.sendePosition(true);
         }
       }
@@ -1136,7 +1137,7 @@ export class Welt {
       o.seit += dt;
       if ((o.vx || o.vy) && o.seit < 2.5) {
         const nx = o.x + o.vx * dt, ny = o.y + o.vy * dt;
-        if (frei(nx, ny) || aufSee(nx, ny, 1.15)) { o.x = nx; o.y = ny; }
+        if (frei(nx, ny) || aufSee(nx, ny, WASSERRING + 0.02)) { o.x = nx; o.y = ny; }
         if (Math.abs(o.vx) > 3) o.rechts = o.vx > 0;
       }
       const k = Math.exp(-10 * dt);
@@ -1306,7 +1307,11 @@ export class Welt {
     liste.push({ y: K.stand.basis, z: () => { v.drawImage(K.stand.c, K.stand.x, K.stand.y); this.zeichneDampf(v); } });
     liste.push({ y: K.baum.basis, z: () => this.zeichneBaum(v) });
     liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; v.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
-    for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => v.drawImage(tn.c, tn.x, tn.y) });
+    for (let i = 0; i < K.tannen.length; i++) {
+      const tn = K.tannen[i];
+      if (W && imWasser(TANNEN[i][0], TANNEN[i][1])) continue; // steht im Wasserring des Minispiels
+      liste.push({ y: tn.basis, z: () => v.drawImage(tn.c, tn.x, tn.y) });
+    }
     const eier = st?.eier || {};
     this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => {
       v.drawImage(h.c, h.x, h.y);
@@ -1515,7 +1520,7 @@ export class Welt {
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
     const sink = o.sinkt ? this.zeit - o.sinkt : 99;
-    const sinkt = sink < SINKEN && aufSee(o.x, o.y, 1.04);
+    const sinkt = sink < SINKEN && imWasser(o.x, o.y);
     // Schatten
     if (!sitz && !sinkt) {
       g.fillStyle = this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8";
