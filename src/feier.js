@@ -392,6 +392,16 @@ export class Feier extends DurableObject {
         this.botGeschubst(m.an, vx, vy);
         return;
       }
+      case "k": {
+        // Katapult: Flugbahn an alle anderen, damit sie den Wurf sehen
+        if (!this.abgekuehlt(pid + ":k", 1200)) return;
+        const x1 = zahl(m.x1, 0, WELT.b, info.x), y1 = zahl(m.y1, 0, WELT.h, info.y);
+        const h = zahl(m.h, 0, 160, 60), d = zahl(m.d, 0.3, 4, 1.5);
+        info.x = Math.round(x1 * 10) / 10; info.y = Math.round(y1 * 10) / 10; info.vx = 0; info.vy = 0;
+        ws.serializeAttachment(info);
+        this.anAlle({ t: "k", p: pid, x1: info.x, y1: info.y, h, d }, ws);
+        return;
+      }
       case "e": {
         if (!EMOTES.some((e) => e.id === m.n) || !this.abgekuehlt(pid + ":e", 700)) return;
         this.anAlle({ t: "e", p: pid, n: m.n });

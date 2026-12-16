@@ -26,6 +26,53 @@ function schlitten() {
   return (schlittenBild = c);
 }
 
+// ── Katapult ──
+// Arm-Winkel in Grad (y nach unten): geladen zeigt der Löffel nach links unten, geworfen nach oben rechts.
+const KAT = ORTE.katapult;
+const ZIEL = ORTE.zielscheibe;
+const KAT_LADEN = 168, KAT_OBEN = 290, KAT_SCHWUNG = 0.14, KAT_PENDEL = 1.3, KAT_WARTEN = 6;
+function katWinkel(t) {
+  if (t < 0 || t > 2.4) return KAT_LADEN;
+  if (t < KAT_SCHWUNG) { const a = t / KAT_SCHWUNG; return KAT_LADEN + (KAT_OBEN - KAT_LADEN) * a * a; }
+  if (t < 0.8) { const u = t - KAT_SCHWUNG; return KAT_OBEN - Math.sin(u * 28) * 7 * Math.exp(-u * 7); }
+  const a = Math.min(1, (t - 0.8) / 1.5), e = a * a * (3 - 2 * a);
+  return KAT_OBEN - (KAT_OBEN - KAT_LADEN) * e;
+}
+function katSpitze(w) {
+  const r = (w * Math.PI) / 180;
+  return { x: KAT.dreh.x + Math.cos(r) * KAT.arm, y: KAT.dreh.y + Math.sin(r) * KAT.arm };
+}
+// Platz im Löffel (Fußpunkt), solange man geladen wartet
+const KAT_SITZ = (() => { const sp = katSpitze(KAT_LADEN); return { x: Math.round(sp.x), y: Math.round(sp.y) - 2 }; })();
+// Position eines Geworfenen t Sekunden nach dem Abschuss
+function katBahn(w, t) {
+  if (t < KAT_SCHWUNG) {
+    const sp = katSpitze(katWinkel(t));
+    return { x: sp.x, y: sp.y - 2, hoehe: Math.max(0, KAT.y - sp.y + 2), fertig: false };
+  }
+  const a = (t - KAT_SCHWUNG) / w.d;
+  if (a >= 1) return { x: w.x1, y: w.y1, hoehe: 0, fertig: true };
+  const von = katSpitze(KAT_OBEN);
+  const x = von.x + (w.x1 - von.x) * a;
+  const y = von.y - 2 + (w.y1 - von.y + 2) * a - 4 * w.h * a * (1 - a);
+  const boden = KAT.y + (w.y1 - KAT.y) * a;
+  return { x, y, hoehe: Math.max(0, boden - y), fertig: false };
+}
+// Wertung: wie weit vom Mittelpunkt der Zielscheibe (1 = äußerer Rand)
+function katWertung(x, y) {
+  const r = Math.hypot((x - ZIEL.x) / ZIEL.rx, (y - ZIEL.y) / ZIEL.ry);
+  if (r <= 0.3) return { text: "Volltreffer!", farbe: "#E8432E", ton: "jubel", stufe: 3 };
+  if (r <= 0.8) return { text: "Treffer!", farbe: "#F7C51E", ton: "ja", stufe: 2 };
+  if (r <= 1.15) return { text: "Knapp!", farbe: "#F4EFE6", ton: "geschenk", stufe: 1 };
+  return { text: "Daneben", farbe: "#F4EFE6", ton: "egal", stufe: 0 };
+}
+// pixelige Linie (für Arm und Pfosten)
+function linie(g, f, x0, y0, x1, y1, dick = 1) {
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  const o = (dick - 1) >> 1;
+  for (let i = 0; i <= n; i++) px(g, f, Math.round(x0 + ((x1 - x0) * i) / n) - o, Math.round(y0 + ((y1 - y0) * i) / n) - o, dick, dick);
+}
+
 const BODEN = "#ECE5D8";
 const WEG = "#E0D6C3";
 const SCHNEE = "#FFFFFF";
@@ -72,6 +119,16 @@ function zeichneBoden() {
   g.fillStyle = EIS; g.beginPath(); g.ellipse(e.x, e.y, e.rx, e.ry, 0, 0, Math.PI * 2); g.fill();
   for (let i = 0; i < 4; i++) px(g, "#E9F5FA", e.x - 17 + i * 9, e.y - 3 + (i % 2) * 3, 6, 1);
   px(g, "#A9D3E6", e.x + 6, e.y + 1, 5, 1); px(g, "#A9D3E6", e.x + 10, e.y + 2, 4, 1);
+  // Zielscheibe für das Katapult (pixelgenau, Ringe rot/weiß)
+  const zs = ORTE.zielscheibe;
+  for (let y = Math.floor(zs.y - zs.ry - 2); y <= zs.y + zs.ry + 2; y++) {
+    for (let x = Math.floor(zs.x - zs.rx - 2); x <= zs.x + zs.rx + 2; x++) {
+      const r = Math.hypot((x + 0.5 - zs.x) / zs.rx, (y + 0.5 - zs.y) / zs.ry);
+      const f = r <= 0.3 ? ROT : r <= 0.55 ? SCHNEE : r <= 0.8 ? ROT : r <= 1 ? SCHNEE : r <= 1.13 ? TINTE : null;
+      if (f) px(g, f, x, y);
+    }
+  }
+  px(g, "#C9BFAE", zs.x - zs.rx + 1, zs.y + zs.ry + 2, zs.rx * 2 - 1, 1);
   // Rand oben: Himmel/Horizont-Streifen
   px(g, "#E4DBCA", 0, 0, WELT.b, 3);
   return c;
@@ -278,8 +335,15 @@ export class Welt {
     this.ziel = null;
     this.sichtbar = false;
     this.zoomNah = null;
+    // Boden-Ebene (See, Spuren, Geschenke) und obere Ebene (Effekte, Schnee) in Kunstpixeln;
+    // Kulissen und Figuren werden direkt in Bildschirmauflösung gezeichnet, damit die Figuren größer sein können.
     this.welt = leinwandFlaeche(WELT.b, WELT.h);
     this.wg = this.welt.getContext("2d");
+    this.oben = leinwandFlaeche(WELT.b, WELT.h);
+    this.og = this.oben.getContext("2d");
+    this.ds = { s: 1, tx: 0, ty: 0, ps: 1 };
+    this.katapult = null;
+    this.katSchuss = -9;
     this.boden = zeichneBoden();
     this.kulissen = {
       billboard: kulisseBillboard(), buehne: kulisseBuehne(), stand: kulisseStand(), baum: kulisseBaum(), schneemann: kulisseSchneemann(),
@@ -320,6 +384,11 @@ export class Welt {
           <div class="dorf__umfrage" data-umfrage hidden></div>
           <div class="dorf__ansage" data-ansage hidden></div>
           <div class="dorf__countdown" data-countdown hidden></div>
+          <div class="dorf__kraft" data-kraft hidden>
+            <p class="mono">Katapult · Wurfkraft</p>
+            <div class="dorf__kraft-balken"><i data-kraft-nadel></i></div>
+            <p class="dorf__kraft-tipp">${TOUCH ? "Tippen" : "<b>E</b> oder <b>Leertaste</b>"}, wenn die Nadel in der Mitte ist</p>
+          </div>
           <button class="dorf__aktion knopf knopf--gelb" data-aktion hidden></button>
         </div>
         <div class="dorf__intro" data-intro hidden role="dialog" aria-modal="false" aria-labelledby="dorf-intro-titel">
@@ -353,7 +422,7 @@ export class Welt {
     this.hud = {
       spiel: root.querySelector("[data-spiel]"), countdown: root.querySelector("[data-countdown]"), aktion: root.querySelector("[data-aktion]"),
       zoom: root.querySelector("[data-zoom]"), umfrage: root.querySelector("[data-umfrage]"), ansage: root.querySelector("[data-ansage]"),
-      intro: root.querySelector("[data-intro]"),
+      intro: root.querySelector("[data-intro]"), kraft: root.querySelector("[data-kraft]"), nadel: root.querySelector("[data-kraft-nadel]"),
     };
     root.querySelector("[data-intro-auf]").addEventListener("click", () => this.introZeigen(true));
     root.querySelector("[data-intro-zu]").addEventListener("click", () => this.introZeigen(false));
@@ -393,6 +462,10 @@ export class Welt {
     } else {
       this.tasten.clear();
       this.ziel = null;
+      // Ansicht gewechselt: aus dem Katapult aussteigen bzw. sofort landen
+      const k = this.katapult;
+      if (k?.phase === "laden") this.katAussteigen();
+      else if (k) { const f = this.ichF(); this.katapult = null; f.x = k.wurf.x1; f.y = k.wurf.y1; f.hoehe = 0; this.sendePosition(true); }
     }
   }
 
@@ -599,9 +672,12 @@ export class Welt {
     if (bewegung.includes(k)) {
       e.preventDefault();
       if (runter) { this.tasten.add(k); this.ziel = null; } else this.tasten.delete(k);
+      if (runter && this.katapult?.phase === "laden") this.katAussteigen();
       return;
     }
     if (!runter || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (this.katapult?.phase === "laden" && (k === " " || k === "e" || k === "Enter")) { e.preventDefault(); this.katFeuer(); return; }
+    if (this.katapult?.phase === "laden" && k === "Escape") { this.katAussteigen(); return; }
     if (k === " ") { e.preventDefault(); this.starteDash(); }
     else if (k === "e" || k === "Enter") { e.preventDefault(); this.benutzen(); }
     else { const em = EMOTES.find((x) => x.taste === k); if (em) this.emote(em.id); }
@@ -609,6 +685,7 @@ export class Welt {
 
   klick(e) {
     if (!this.hud.intro.hidden) this.introZeigen(false);
+    if (this.katapult) { if (this.katapult.phase === "laden") this.katFeuer(); return; }
     const r = this.canvas.getBoundingClientRect();
     const sx = (e.clientX - r.left) * this.dpr, sy = (e.clientY - r.top) * this.dpr;
     const w = this.bildschirmZuWelt(sx, sy);
@@ -625,7 +702,7 @@ export class Welt {
 
   starteDash() {
     const jetzt = performance.now() / 1000;
-    if (jetzt < this.dash.pause || this.flug) return;
+    if (jetzt < this.dash.pause || this.flug || this.katapult) return;
     const f = this.ichF();
     let dx = f.vx, dy = f.vy;
     if (Math.hypot(dx, dy) < 1) { dx = this.blick; dy = 0; }
@@ -653,6 +730,7 @@ export class Welt {
     if (inZone(ORTE.buehne.zone)) return { art: "buehne", text: "Zur Bühne" };
     if (inZone(ORTE.stand.zone)) return { art: "stand", text: "Glühwein: Prost!" };
     if (Math.hypot(f.x - ORTE.schneemann.x, f.y - (ORTE.schneemann.y + 6)) < 16) return { art: "schneemann", text: "Schneemann anstupsen" };
+    if (Math.hypot(f.x - (KAT.x - 4), f.y - (KAT.y - 4)) < 20 && this.katFrei()) return { art: "katapult", text: "Katapult: einsteigen" };
     const teams = this.app.stand?.teams || [];
     for (let i = 0; i < teams.length && i < ORTE.huetten.length; i++) {
       const tuer = ORTE.huetten[i].tuer;
@@ -665,8 +743,10 @@ export class Welt {
   }
 
   benutzen() {
+    if (this.katapult) { if (this.katapult.phase === "laden") this.katFeuer(); return; }
     const n = this.naeheZu();
     if (!n) return;
+    if (n.art === "katapult") { this.katEinsteigen(); return; }
     if (n.art === "leinwand") this.app.zeige("leinwand");
     else if (n.art === "buehne") this.app.zeige("buehne");
     else if (n.art === "stand") { this.emote("prost"); this.dampf = 1.2; }
@@ -675,6 +755,81 @@ export class Welt {
       if (n.team.mitglieder.includes(this.app.ich)) this.app.zeige("team");
       else this.app.meldung?.(`Das ist die Hütte von ${n.team.name}.`);
     }
+  }
+
+  // ── Katapult ──
+  // Nur außerhalb der Minispiele (sonst könnte man sich aus dem Spiel schießen)
+  katFrei() {
+    const ms = this.app.stand?.minispiel;
+    return !this.app.beamer && !!this.app.ich && !(ms && ms.phase !== "ende");
+  }
+
+  katEinsteigen() {
+    if (!this.katFrei() || this.flug || this.sitzPlatz()) return;
+    const f = this.ichF();
+    this.katapult = { phase: "laden", seit: this.zeit };
+    f.x = KAT_SITZ.x; f.y = KAT_SITZ.y; f.vx = f.vy = 0; f.evx = f.evy = 0; f.rechts = true;
+    this.ziel = null; this.tasten.clear(); this.stoss.x = this.stoss.y = 0;
+    spiele("klick");
+    this.sendePosition(true);
+  }
+
+  katAussteigen() {
+    if (this.katapult?.phase !== "laden") return;
+    this.katapult = null;
+    const f = this.ichF();
+    f.x = KAT.x - 6; f.y = KAT.y + 6;
+    this.sendePosition(true);
+  }
+
+  // Nadel pendelt 0 → 1 → 0 …; 0,5 = Mitte der Zielscheibe
+  katKraft() {
+    const k = this.katapult;
+    if (!k || k.phase !== "laden") return 0.5;
+    const u = ((this.zeit - k.seit) / KAT_PENDEL) % 2;
+    return u < 1 ? u : 2 - u;
+  }
+
+  katFeuer() {
+    const k = this.katapult;
+    if (!k || k.phase !== "laden") return;
+    const kraft = this.katKraft();
+    // Landepunkt: Kraft bestimmt die Weite; liegt dort etwas im Weg, den nächsten freien Platz suchen
+    let x1 = Math.max(12, Math.min(WELT.b - 12, ZIEL.x + (kraft - 0.5) * 120)), y1 = ZIEL.y;
+    if (!frei(x1, y1)) {
+      suche: for (let r = 2; r < 40; r += 2) {
+        for (let w = 0; w < 16; w++) {
+          const nx = x1 + Math.cos((w * Math.PI) / 8) * r, ny = y1 + Math.sin((w * Math.PI) / 8) * r * 0.6;
+          if (frei(nx, ny)) { x1 = nx; y1 = ny; break suche; }
+        }
+      }
+    }
+    x1 = Math.round(x1 * 10) / 10; y1 = Math.round(y1 * 10) / 10;
+    const weite = Math.abs(x1 - KAT_SITZ.x);
+    const wurf = { x1, y1, h: Math.round(40 + weite * 0.16), d: Math.round((0.9 + weite / 190) * 100) / 100 };
+    this.katapult = { phase: "flug", seit: this.zeit, wurf };
+    this.katSchuss = this.zeit;
+    this.app.netz.sende({ t: "k", ...wurf });
+    spiele("wusch");
+    this.app.vibrieren?.(40);
+  }
+
+  // Ein anderer Gast wurde abgeschossen
+  katapultFremd(m) {
+    if (m.p === this.app.ich) return;
+    const o = this.figur(m.p);
+    o.kat = { t0: this.zeit, wurf: { x1: m.x1, y1: m.y1, h: m.h, d: m.d } };
+    this.katSchuss = this.zeit;
+    if (this.sichtbar && Math.hypot(o.x - this.ichF().x, o.y - this.ichF().y) < 160) spiele("wusch");
+  }
+
+  katLandung(x, y, ich) {
+    const w = katWertung(x, y);
+    this.effekte.push({ art: "staub", x, y, t: 0 });
+    if (w.stufe >= 2) this.effekte.push({ art: "funke", x, y: y - 4, t: 0 });
+    this.effekte.push({ art: "wort", x, y: y - 26, t: 0, dauer: 1.8, text: w.text, farbe: w.farbe });
+    if (ich) { spiele(w.ton); spiele("schubs"); this.wackeln = 0.15; }
+    else if (this.sichtbar) spiele("schubs");
   }
 
   // Avatar fliegt zur eigenen Hütte (nach der Auslosung)
@@ -716,6 +871,23 @@ export class Welt {
       f.hoehe = Math.sin(a * Math.PI) * 60;
       f.rechts = fl.nach.x >= fl.von.x;
       if (a >= 1) { f.y = fl.nach.y; f.hoehe = 0; this.flug = null; this.effekte.push({ art: "staub", x: f.x, y: f.y, t: 0 }); spiele("schubs"); this.sendePosition(true); fl.fertig?.(); }
+    } else if (this.katapult) {
+      const k = this.katapult;
+      this.ziel = null; this.stoss.x = this.stoss.y = 0; f.evx = f.evy = 0;
+      if (k.phase === "laden") {
+        f.x = KAT_SITZ.x; f.y = KAT_SITZ.y; f.vx = f.vy = 0; f.hoehe = 0;
+        if (!this.katFrei()) this.katAussteigen();
+        else if (this.zeit - k.seit > KAT_WARTEN) this.katFeuer();
+        else this.sendePosition(false);
+      } else {
+        const b = katBahn(k.wurf, this.zeit - k.seit);
+        f.x = b.x; f.y = b.y; f.hoehe = b.hoehe; f.vx = f.vy = 0; f.rechts = true;
+        if (b.fertig) {
+          this.katapult = null; f.hoehe = 0;
+          this.katLandung(f.x, f.y, true);
+          this.sendePosition(true);
+        }
+      }
     } else if (this.sitzPlatz()) {
       // Auf dem Schlitten: festsitzen, bis jemand schubst
       const q = this.sitzPlatz();
@@ -829,6 +1001,12 @@ export class Welt {
     // andere Figuren voraussagen
     for (const [pid, o] of this.figuren) {
       if (pid === ich) continue;
+      if (o.kat) {
+        const b = katBahn(o.kat.wurf, this.zeit - o.kat.t0);
+        o.x = b.x; o.y = b.y; o.hoehe = b.hoehe; o.kx = o.ky = 0; o.vx = o.vy = 0; o.rechts = true; o.seit = 0;
+        if (b.fertig) { o.kat = null; o.hoehe = 0; this.katLandung(o.x, o.y, false); }
+        continue;
+      }
       o.seit += dt;
       if ((o.vx || o.vy) && o.seit < 2.5) {
         const nx = o.x + o.vx * dt, ny = o.y + o.vy * dt;
@@ -855,7 +1033,7 @@ export class Welt {
       o.alpha = Math.min(1, (o.alpha || 0) + dt * 3);
     }
     for (const e of this.effekte) e.t += dt;
-    this.effekte = this.effekte.filter((e) => e.t < 1.2);
+    this.effekte = this.effekte.filter((e) => e.t < (e.dauer || 1.2));
     for (const fl of this.flocken) {
       fl.y += fl.v * dt; fl.x += Math.sin(this.zeit * 0.8 + fl.p) * 4 * dt;
       if (fl.y > WELT.h) { fl.y = -2; fl.x = Math.random() * WELT.b; }
@@ -895,10 +1073,13 @@ export class Welt {
       this.hud.countdown.textContent = "Los!"; this.hud.countdown.hidden = false;
     } else this.hud.countdown.hidden = true;
     // Aktion
-    const n = this.flug || this.sitzPlatz() ? null : this.naeheZu();
+    const laden = this.katapult?.phase === "laden";
+    const n = this.flug || this.katapult || this.sitzPlatz() ? null : this.naeheZu();
     this.naehe = n;
-    const text = n ? `${TOUCH ? "" : "E · "}${n.text}` : "";
-    if (this.hud.aktion.textContent !== text) { this.hud.aktion.textContent = text; this.hud.aktion.hidden = !n; }
+    const text = laden ? "Los!" : n ? `${TOUCH ? "" : "E · "}${n.text}` : "";
+    if (this.hud.aktion.textContent !== text) { this.hud.aktion.textContent = text; this.hud.aktion.hidden = !text; }
+    if (this.hud.kraft.hidden === laden) this.hud.kraft.hidden = !laden;
+    if (laden) this.hud.nadel.style.left = `${(this.katKraft() * 100).toFixed(1)}%`;
     // Ansage in der Mitte: „Macht euch bereit“, „Stopp!“, „Musik!“
     let ansage = "";
     if (ms && ms.phase === "bereit") {
@@ -927,7 +1108,7 @@ export class Welt {
       cx = -(sichtB - WELT.b) / 2; cy = -(sichtH - WELT.h) / 2;
     } else {
       const f = this.ichF();
-      cx = f.x - sichtB / 2; cy = f.y - (f.hoehe || 0) - sichtH / 2;
+      cx = f.x - sichtB / 2; cy = f.y - (this.katapult ? 0 : f.hoehe || 0) - sichtH / 2;
       cx = sichtB >= WELT.b ? -(sichtB - WELT.b) / 2 : Math.max(0, Math.min(WELT.b - sichtB, cx));
       cy = sichtH >= WELT.h ? -(sichtH - WELT.h) / 2 : Math.max(0, Math.min(WELT.h - sichtH, cy));
     }
@@ -942,6 +1123,7 @@ export class Welt {
 
   zeichne() {
     const g = this.wg;
+    const c = this.ctx;
     const st = this.app.stand;
     const ms = st?.minispiel;
     const jetzt = this.app.netz.jetzt();
@@ -965,6 +1147,19 @@ export class Welt {
       px(g, "#D5CBB8", gs.x - 3, gs.y + 3, 7, 1);
       g.drawImage(geschenk(gs.f), gs.x - 3, gs.y - 4 + hops);
     }
+    // Ab hier direkt auf den Bildschirm (ganzzahliger Maßstab, Kamera auf ganze Bildpunkte gerundet)
+    const k = this.kamera();
+    const tx = Math.round(-k.x * k.s), ty = Math.round(-k.y * k.s);
+    // Figuren gut 1,4-mal so groß wie die Kulisse, in ganzen Bildpunkten je Kunstpixel
+    this.ds = { s: k.s, tx, ty, ps: Math.max(k.s + 1, Math.round(k.s * 1.4)) };
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.imageSmoothingEnabled = false;
+    c.globalAlpha = 1;
+    c.fillStyle = "#1D1A17";
+    c.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    c.setTransform(k.s, 0, 0, k.s, tx, ty);
+    c.drawImage(this.welt, 0, 0);
+    const v = c;
     // Huetten aktualisieren
     const teams = st?.teams || [];
     const key = teams.map((t) => t.id + t.farbe).join();
@@ -975,13 +1170,14 @@ export class Welt {
     // Tiefensortierung: Kulissen + Figuren
     const liste = [];
     const K = this.kulissen;
-    liste.push({ y: K.billboard.basis, z: () => this.zeichneBillboard(g) });
-    liste.push({ y: K.buehne.basis, z: () => this.zeichneBuehne(g) });
-    liste.push({ y: K.stand.basis, z: () => { g.drawImage(K.stand.c, K.stand.x, K.stand.y); this.zeichneDampf(g); } });
-    liste.push({ y: K.baum.basis, z: () => this.zeichneBaum(g) });
-    liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; g.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
-    for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => g.drawImage(tn.c, tn.x, tn.y) });
-    this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => { g.drawImage(h.c, h.x, h.y); if (teams[i]) this.zeichneFahne(g, h, teams[i]); } }));
+    liste.push({ y: K.billboard.basis, z: () => this.zeichneBillboard(v) });
+    liste.push({ y: K.buehne.basis, z: () => this.zeichneBuehne(v) });
+    liste.push({ y: K.stand.basis, z: () => { v.drawImage(K.stand.c, K.stand.x, K.stand.y); this.zeichneDampf(v); } });
+    liste.push({ y: K.baum.basis, z: () => this.zeichneBaum(v) });
+    liste.push({ y: K.schneemann.basis, z: () => { const w = this.schneemannWackeln > 0 ? Math.round(Math.sin(this.zeit * 40) * 1) : 0; v.drawImage(K.schneemann.c, K.schneemann.x + w, K.schneemann.y); } });
+    for (const tn of K.tannen) liste.push({ y: tn.basis, z: () => v.drawImage(tn.c, tn.x, tn.y) });
+    this.huetten.forEach((h, i) => liste.push({ y: h.basis, z: () => { v.drawImage(h.c, h.x, h.y); if (teams[i]) this.zeichneFahne(v, h, teams[i]); } }));
+    liste.push({ y: KAT.y + 3, z: () => this.zeichneKatapult(v) });
     // Schlitten
     const sl = ms && ms.art === "schlitten" && ms.phase === "laeuft" ? ms.sl : null;
     const sitzende = new Map();
@@ -991,35 +1187,61 @@ export class Welt {
         const fall = Math.max(0, Math.min(1, 1 - (this.zeit - this.schlittenSeit.get(q.id)) / 0.4));
         if (fall === 0 && !this.gelandet.has(q.id)) { this.gelandet.add(q.id); this.effekte.push({ art: "staub", x: q.x, y: q.y, t: 0 }); }
         if (q.p) sitzende.set(q.p, q);
-        liste.push({ y: q.y - 0.2, z: () => this.zeichneSchlitten(g, q, fall) });
+        liste.push({ y: q.y - 0.2, z: () => this.zeichneSchlitten(v, q, fall) });
       });
     } else if (this.schlittenSeit.size) { this.schlittenSeit.clear(); this.gelandet.clear(); }
     this.sitzende = sitzende;
     // Elch und Weihnachtsmann tanzen auf der Bühne, solange die Gäste ankommen
     const akt = st?.programm?.find((x) => x.id === st.aktiv);
     this.tanz = !this.app.vorschau && (!st?.aktiv || akt?.art === "ankommen");
-    if (this.tanz) liste.push({ y: K.buehne.basis + 0.5, z: () => this.zeichneTaenzer(g) });
+    if (this.tanz) liste.push({ y: K.buehne.basis + 0.5, z: () => this.zeichneTaenzer(v) });
     const imEis = (pid) => ms && (ms.art === "eis" || ms.art === "schlitten") && ms.raus?.includes(pid);
     for (const o of this.figuren.values()) {
       const p = this.person(o.id);
       if (!p) continue;
-      liste.push({ y: o.y, z: () => this.zeichneFigur(g, o, p, imEis(o.id)) });
+      // Wer fliegt, ist über allem; wer im Katapult sitzt, vor dem Katapult
+      const imKat = Math.abs(o.x - KAT_SITZ.x) < 2 && Math.abs(o.y - KAT_SITZ.y) < 2;
+      const y = (o.hoehe || 0) > 3 ? 1e4 + o.y : imKat ? KAT.y + 4 : o.y;
+      liste.push({ y, z: () => this.zeichneFigur(v, o, p, imEis(o.id)) });
     }
     liste.sort((a, b) => a.y - b.y);
     for (const e of liste) e.z();
-    this.zeichneNaehe(g);
-    // Effekte
-    for (const e of this.effekte) this.zeichneEffekt(g, e);
-    // Schnee
-    for (const fl of this.flocken) px(g, fl.v > 12 ? SCHNEE : "#FBF8F2", Math.round(fl.x), Math.round(fl.y), 1, 1);
-    // auf den Bildschirm
-    const c = this.ctx;
-    const k = this.kamera();
-    c.imageSmoothingEnabled = false;
-    c.fillStyle = "#1D1A17";
-    c.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    c.drawImage(this.welt, Math.round(-k.x * k.s), Math.round(-k.y * k.s), WELT.b * k.s, WELT.h * k.s);
+    // Obere Ebene in Kunstpixeln: Hervorhebung, Effekte, Schnee
+    const og = this.og;
+    og.clearRect(0, 0, WELT.b, WELT.h);
+    this.zeichneNaehe(og);
+    for (const e of this.effekte) this.zeichneEffekt(og, e);
+    for (const fl of this.flocken) px(og, fl.v > 12 ? SCHNEE : "#FBF8F2", Math.round(fl.x), Math.round(fl.y), 1, 1);
+    c.drawImage(this.oben, 0, 0);
+    c.setTransform(1, 0, 0, 1, 0, 0);
     this.zeichneTexte(c, k, st);
+  }
+
+  // Katapult (Kunstpixel): Rahmen mit Rädern, Arm mit Löffel – schwingt beim Abschuss
+  zeichneKatapult(g) {
+    const D = KAT.dreh;
+    const meins = this.katapult?.phase === "flug" ? this.zeit - this.katapult.seit : null;
+    const w = katWinkel(meins ?? this.zeit - this.katSchuss);
+    px(g, "#D5CBB8", 14, 127, 34, 1);
+    // Pfosten zum Drehpunkt
+    linie(g, TINTE, 26, 120, D.x, D.y, 3); linie(g, HOLZ, 26, 120, D.x, D.y, 1);
+    linie(g, TINTE, 42, 120, D.x, D.y, 3); linie(g, HOLZ, 42, 120, D.x, D.y, 1);
+    // Grundbalken
+    px(g, TINTE, 14, 119, 34, 5); px(g, HOLZ, 15, 120, 32, 2); px(g, HOLZ_D, 15, 122, 32, 1);
+    // Räder
+    for (const rx of [19, 43]) { px(g, TINTE, rx - 2, 122, 5, 5); px(g, TINTE, rx - 3, 123, 7, 3); px(g, HOLZ_D, rx - 1, 123, 3, 3); px(g, GELB, rx, 124, 1, 1); }
+    // Arm mit kurzem Gegenstück
+    const sp = katSpitze(w);
+    const r = (w * Math.PI) / 180;
+    const hx = D.x - Math.cos(r) * 4, hy = D.y - Math.sin(r) * 4;
+    linie(g, TINTE, hx, hy, sp.x, sp.y, 3); linie(g, HOLZ, hx, hy, sp.x, sp.y, 1);
+    // Löffel
+    const lx = Math.round(sp.x), ly = Math.round(sp.y);
+    px(g, TINTE, lx - 3, ly - 1, 7, 4); px(g, ROT, lx - 2, ly, 5, 2); px(g, "#F6B3A6", lx - 2, ly, 2, 1);
+    // Drehpunkt
+    px(g, TINTE, D.x - 1, D.y - 1, 3, 3); px(g, GELB, D.x, D.y, 1, 1);
+    // Wimpel oben am Pfosten
+    px(g, TINTE, 44, 104, 1, 16); px(g, ROT, 45, 104, 4, 2); px(g, ROT, 45, 106, 2, 1);
   }
 
   zeichneBillboard(g) {
@@ -1083,42 +1305,58 @@ export class Welt {
   }
 
   zeichneFigur(g, o, p, nass) {
+    const { s, tx, ty, ps } = this.ds;
     const sitz = this.sitzende.get(o.id);
-    const x = sitz ? Math.round(sitz.x) : Math.round(o.x + o.kx), y = sitz ? Math.round(sitz.y) - 2 : Math.round(o.y + o.ky);
+    // Fußpunkt in Bildschirmpunkten
+    const X = Math.round((sitz ? sitz.x : o.x + o.kx) * s + tx);
+    const Y = sitz ? Math.round((sitz.y + 2) * s + ty) - 4 * ps : Math.round((o.y + o.ky) * s + ty);
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
     // Schatten
-    if (!sitz) px(g, this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8", x - 3, Math.round(o.y + (o.hoehe ? o.hoehe : 0) + o.ky), 7, 1);
+    if (!sitz) {
+      g.fillStyle = this.aufEis(o.x, o.y) ? "#A9D3E6" : "#D5CBB8";
+      g.fillRect(X - Math.round(3.5 * ps), Math.round((o.y + (o.hoehe || 0) + o.ky) * s + ty), 7 * ps, ps);
+    }
     const frame = !sitz && o.schritt > 0 ? (Math.floor(o.schritt) % 4) : 0;
     const blinzeln = Math.floor(this.zeit * 1.7 + o.id.charCodeAt(0)) % 9 === 0 && (this.zeit * 1.7) % 1 < 0.15;
     const sp = avatarSprite(p.farbe, p.extra, frame, o.rechts, blinzeln);
-    const ax = x - Math.round(SPRITE.ox + 4.5), ay = y - (SPRITE.oy + 11);
+    const ax = X - Math.round((SPRITE.ox + 4.5) * ps), ay = Y - (SPRITE.oy + 11) * ps;
     if (nass) g.globalAlpha = 0.55;
-    g.drawImage(sp, ax, ay);
+    g.drawImage(sp, ax, ay, SPRITE.b * ps, SPRITE.h * ps);
     g.globalAlpha = 1;
     // Emote
-    if (o.emote) {
-      const t = o.emote.t;
-      const hoch = Math.min(4, t * 14);
-      const ex = x - 5, ey = Math.round(ay - 6 - hoch);
-      if (t < 2) {
-        px(g, TINTE, ex, ey, 11, 10); px(g, "#FFFFFF", ex + 1, ey + 1, 9, 8); px(g, TINTE, x - 1, ey + 10, 2, 1);
-        g.drawImage(symbol(o.emote.n), ex + 2, ey + 2);
-      }
+    if (o.emote && o.emote.t < 2) {
+      const hoch = Math.min(4, o.emote.t * 14);
+      const ex = X - Math.round(5.5 * ps), ey = Math.round(ay - (6 + hoch) * ps);
+      g.fillStyle = TINTE; g.fillRect(ex, ey, 11 * ps, 10 * ps); g.fillRect(X - ps, ey + 10 * ps, 2 * ps, ps);
+      g.fillStyle = "#FFFFFF"; g.fillRect(ex + ps, ey + ps, 9 * ps, 8 * ps);
+      g.drawImage(symbol(o.emote.n), ex + 2 * ps, ey + 2 * ps, 7 * ps, 7 * ps);
     }
+    g.restore();
   }
 
   zeichneSchlitten(g, q, fall) {
-    const x = Math.round(q.x - 7), y = Math.round(q.y - 4 - fall * fall * 70);
-    px(g, "#D5CBB8", Math.round(q.x - 6 + fall * 3), Math.round(q.y + 2), Math.max(4, Math.round(13 - fall * 6)), 1);
+    // in Bildschirmpunkten, im selben Maßstab wie die Figuren
+    const { s, tx, ty, ps } = this.ds;
+    const X = Math.round(q.x * s + tx) - 7 * ps;
+    const unten = Math.round((q.y + 2) * s + ty);
+    const Y = unten - 6 * ps - Math.round(fall * fall * 70 * s);
+    const P = (f, lx, ly, b, h) => { g.fillStyle = f; g.fillRect(X + Math.round(lx * ps), Y + Math.round(ly * ps), b * ps, h * ps); };
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.fillStyle = "#D5CBB8";
+    g.fillRect(X + Math.round((1 + fall * 3) * ps), unten, Math.max(4, Math.round(13 - fall * 6)) * ps, ps);
     // freie Schlitten blinken gelb mit dunkler Kante, solange man sich einen schnappen kann
     const frei = !q.p && fall === 0;
-    if (frei && Math.floor(this.zeit * 5) % 2 === 0) { px(g, TINTE, x - 2, y - 2, 18, 10); px(g, GELB, x - 1, y - 1, 16, 8); }
-    g.drawImage(schlitten(), x, y);
+    if (frei && Math.floor(this.zeit * 5) % 2 === 0) { P(TINTE, -2, -2, 18, 10); P(GELB, -1, -1, 16, 8); }
+    g.drawImage(schlitten(), X, Y, 14 * ps, 6 * ps);
     if (frei) {
       // kleiner roter Pfeil darüber, der leicht hüpft
-      const ax = x + 5, ay = y - 6 + Math.round(Math.sin(this.zeit * 9) * 1.5);
-      px(g, TINTE, ax - 1, ay - 1, 7, 2); px(g, TINTE, ax, ay + 1, 5, 1); px(g, TINTE, ax + 1, ay + 2, 3, 1); px(g, TINTE, ax + 2, ay + 3, 1, 1);
-      px(g, ROT, ax, ay, 5, 1); px(g, ROT, ax + 1, ay + 1, 3, 1); px(g, ROT, ax + 2, ay + 2, 1, 1);
+      const ax = 5, ay = -6 + Math.sin(this.zeit * 9) * 1.5;
+      P(TINTE, ax - 1, ay - 1, 7, 2); P(TINTE, ax, ay + 1, 5, 1); P(TINTE, ax + 1, ay + 2, 3, 1); P(TINTE, ax + 2, ay + 3, 1, 1);
+      P(ROT, ax, ay, 5, 1); P(ROT, ax + 1, ay + 1, 3, 1); P(ROT, ax + 2, ay + 2, 1, 1);
     }
+    g.restore();
   }
 
   zeichneTaenzer(g) {
@@ -1150,6 +1388,7 @@ export class Welt {
     else if (n.art === "buehne") { const o = ORTE.buehne; r = { x: o.x - 3, y: o.y - 3, b: o.b + 6, h: 52 }; }
     else if (n.art === "stand") { const o = ORTE.stand; r = { x: o.x - 4, y: o.y - 14, b: o.b + 8, h: o.h + 17 }; }
     else if (n.art === "schneemann") { const o = ORTE.schneemann; r = { x: o.x - 13, y: o.y - 26, b: 26, h: 32 }; }
+    else if (n.art === "katapult") r = { x: 9, y: 100, b: 42, h: 30 };
     else if (n.art === "huette") {
       const i = (this.app.stand?.teams || []).findIndex((t) => t.id === n.team.id);
       const h = ORTE.huetten[i];
@@ -1210,9 +1449,9 @@ export class Welt {
       c.font = `${Math.max(8 * d, fs * 0.55)}px Departure, monospace`;
       c.fillText(String(akt.nr).padStart(2, "0") + " / " + String(st.programm.length).padStart(2, "0"), bx, by + fs * 0.7);
     }
-    // Namen
-    const nf = Math.max(9 * d, Math.min(11 * d, s * 3));
-    c.font = `${nf}px Departure, monospace`;
+    // Namen (am Laptop rund 12–14 px, „Du“ etwas größer und fett)
+    const nf = Math.round(d * Math.max(12, Math.min(14, (s / d) * 3.6)));
+    const nfIch = Math.round(nf * 1.2);
     c.textBaseline = "top";
     const ich = this.app.ich;
     const meinTeam = st?.teams?.find((t) => t.mitglieder.includes(ich));
@@ -1220,24 +1459,39 @@ export class Welt {
       const p = this.person(o.id);
       if (!p) continue;
       const [nx, ny] = f(o.x + o.kx, o.y + o.ky + 2);
-      const name = o.id === ich ? "Du" : p.name.split(" ")[0];
-      const team = st?.teams?.find((t) => t.mitglieder.includes(o.id));
-      const w = c.measureText(name).width + 6 * d;
       const istIch = o.id === ich;
+      const name = istIch ? "Du" : p.name.split(" ")[0];
+      const team = st?.teams?.find((t) => t.mitglieder.includes(o.id));
+      const gr = istIch ? nfIch : nf;
+      c.font = istIch ? `bold ${gr}px Departure, monospace` : `${gr}px Departure, monospace`;
+      const w = c.measureText(name).width + (istIch ? 10 : 7) * d;
       const imTeam = meinTeam && team && team.id === meinTeam.id;
-      c.fillStyle = istIch ? "#1D1A17" : imTeam ? TEAMFARBEN[team.farbe].hex : "rgba(244,239,230,.82)";
-      c.fillRect(nx - w / 2, ny, w, nf + 3 * d);
+      c.fillStyle = istIch ? "#1D1A17" : imTeam ? TEAMFARBEN[team.farbe].hex : "rgba(244,239,230,.86)";
+      c.fillRect(nx - w / 2, ny, w, gr + 4 * d);
       c.fillStyle = istIch ? "#F4EFE6" : imTeam ? TEAMFARBEN[team.farbe].text : "#1D1A17";
       c.fillText(name, nx, ny + 2 * d);
-      if (team && !imTeam && !istIch) { c.fillStyle = TEAMFARBEN[team.farbe].hex; c.fillRect(nx - w / 2, ny + nf + 2 * d, w, 2 * d); }
+      if (team && !imTeam && !istIch) { c.fillStyle = TEAMFARBEN[team.farbe].hex; c.fillRect(nx - w / 2, ny + gr + 3 * d, w, 2 * d); }
       // Minispiel: Geschenkezahl
       const ms = st?.minispiel;
       if (ms && ms.art === "geschenke" && ms.punkte?.[o.id] && ms.phase !== "countdown") {
         const n = String(ms.punkte[o.id]);
-        const [gx, gy] = f(o.x + o.kx, o.y + o.ky - 20 - (o.hoehe || 0));
+        const [gx, gy] = f(o.x + o.kx, o.y + o.ky - (SPRITE.h * this.ds.ps) / s - 4);
         c.fillStyle = GELB; c.fillRect(gx - 8 * d, gy - 2 * d, 16 * d, nf + 4 * d);
         c.fillStyle = "#1D1A17"; c.fillText(n, gx, gy);
       }
+    }
+    // Wörter über der Landestelle des Katapults
+    for (const e of this.effekte) {
+      if (e.art !== "wort") continue;
+      const a = e.t / e.dauer;
+      const [wx, wy] = f(e.x, e.y - e.t * 6);
+      const gr = Math.round(d * Math.max(15, Math.min(22, (s / d) * 5)));
+      c.globalAlpha = a < 0.75 ? 1 : Math.max(0, 1 - (a - 0.75) / 0.25);
+      c.font = `800 ${gr}px Bricolage, sans-serif`;
+      c.lineWidth = Math.max(3, gr * 0.22); c.strokeStyle = "#1D1A17"; c.lineJoin = "round";
+      c.strokeText(e.text, wx, wy);
+      c.fillStyle = e.farbe; c.fillText(e.text, wx, wy);
+      c.globalAlpha = 1;
     }
     // Hütten-Namen
     const teams = st?.teams || [];

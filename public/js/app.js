@@ -319,6 +319,7 @@ function verbindeEreignisse(n) {
   n.on("m", (m) => app.welt.bewegung(m));
   n.on("s", (m) => app.welt.schubs(m));
   n.on("e", (m) => app.welt.emoteZeigen(m));
+  n.on("k", (m) => app.welt.katapultFremd(m));
   n.on("weg", (m) => app.welt.weg(m.p));
   n.on("tp", (m) => app.welt.teleport(m.l));
   n.on("g+", (m) => app.welt.geschenkNeu(m.g));

@@ -58,11 +58,14 @@ export const EMOTES = [
 export const ORTE = {
   leinwand: { x: 10, y: 10, b: 88, h: 53, bild: { x: 14, y: 14 }, zone: { x: 6, y: 66, b: 96, h: 22 } },
   buehne: { x: 146, y: 6, b: 92, h: 50, zone: { x: 146, y: 58, b: 92, h: 18 } },
-  see: { x: 318, y: 54, rx: 56, ry: 36 },
+  see: { x: 316, y: 60, rx: 64, ry: 46 },
   baum: { x: 192, y: 118 },
   stand: { x: 96, y: 102, b: 32, h: 22, zone: { x: 92, y: 124, b: 40, h: 14 } },
   schneemann: { x: 262, y: 118 },
   huetten: [0, 1, 2, 3, 4, 5].map((i) => ({ x: 14 + i * 60, y: 156, b: 48, h: 40, tuer: { x: 14 + i * 60 + 24, y: 196 } })),
+  // Katapult links: Fußpunkt der Mitte, Drehpunkt des Arms; wirft nach rechts auf die Zielscheibe
+  katapult: { x: 30, y: 124, dreh: { x: 34, y: 110 }, arm: 20 },
+  zielscheibe: { x: 228, y: 125, rx: 12, ry: 6 },
 };
 
 export const SPAWN = { x: 192, y: 140, r: 26 };
@@ -94,7 +97,7 @@ export const HINDERNISSE = [
 
 // kleine Tannen am Rand (nur Deko, Stamm als Hindernis)
 export const TANNEN = [
-  [6, 96], [24, 120], [8, 140], [132, 70], [250, 78], [372, 102], [356, 128], [376, 146], [232, 96], [146, 132], [60, 98], [290, 136],
+  [6, 96], [8, 140], [132, 70], [244, 76], [372, 102], [356, 128], [376, 146], [232, 96], [146, 132], [60, 98], [290, 136],
 ];
 
 export const TEMPO = { laufen: 62, dash: 230, dashZeit: 0.16, dashPause: 1.1, eisBeschl: 170, eisMax: 82, eisDaempf: 0.7 };
