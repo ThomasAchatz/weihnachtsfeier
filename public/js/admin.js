@@ -568,7 +568,8 @@ function losKandidaten() {
   return [...R.leute.values()].filter((p) => {
     if (p.bot) return R.los.bots;
     if (!p.dabei) return false;
-    return R.los.nurOnline ? p.online : true;
+    // Wer vor der Tür wartet, ist auch da und kommt mit in die Auslosung.
+    return R.los.nurOnline ? p.online || !!R.draussenVorher?.has(p.id) : true;
   }).map((p) => p.id);
 }
 
